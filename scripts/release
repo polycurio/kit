@@ -1,0 +1,79 @@
+#!/bin/zsh
+# Kit/scripts/release [--dry-run] <version> "<what changed>"      (run from an app's root)
+#
+# Releases the app to https://updates.riddlelab.dev/<slug>/: sets the version, runs the tests, builds, zips and signs
+# it, uploads the zip to homelab, swaps <slug>/update.json in last (so a failed upload leaves the old release live),
+# checks it, then commits, tags and pushes. Every installed copy updates itself to it. No GitHub Actions involved.
+#
+# Needs: kit.conf in the app's root (APP_NAME, APP_SLUG, BUNDLE_ID; optional PLIST), the release key in
+# POLYCURIO_UPDATE_KEY or ~/.config/polycurio/update-signing-key, and SSH to homelab (POLYCURIO_UPDATES_SSH,
+# default homelab.local; files go to ~/updates there).
+# --dry-run does everything up to the upload, prints the manifest, and puts Info.plist back.
+set -euo pipefail
+dry=0
+[[ ${1:-} == --dry-run ]] && { dry=1; shift; }
+(( $# == 2 )) || { echo 'usage: Kit/scripts/release [--dry-run] 0.5 "What changed"' >&2; exit 2; }
+v=$1 notes=$2
+[[ -f kit.conf ]] || { echo "run from an app's root (no kit.conf here)" >&2; exit 2; }
+source ./kit.conf
+PLIST=${PLIST:-Resources/Info.plist}
+host=${POLYCURIO_UPDATES_SSH:-homelab.local}
+kit=${0:A:h:h}
+pb() { /usr/libexec/PlistBuddy -c "$1" "$PLIST"; }
+
+[[ $v =~ '^[0-9]+(\.[0-9]+)+$' ]] || { echo "not a version: $v" >&2; exit 2; }
+cur=$(pb "Print CFBundleShortVersionString") b=$(pb "Print CFBundleVersion") os=$(pb "Print LSMinimumSystemVersion")
+[[ $(pb "Print CFBundleIdentifier") == $BUNDLE_ID ]] || { echo "kit.conf says $BUNDLE_ID but $PLIST disagrees" >&2; exit 1; }
+autoload -Uz is-at-least
+[[ $v != $cur ]] && is-at-least $cur $v || { echo "$v is not newer than $cur" >&2; exit 1; }
+
+if (( ! dry )); then
+  [[ $(git branch --show-current) == main ]] || { echo "release from main" >&2; exit 1; }
+  [[ -z $(git status --porcelain) ]] || { echo "commit or stash your changes first" >&2; exit 1; }
+  [[ -z $(git -C "$kit" status --porcelain) ]] || { echo "the kit has uncommitted changes" >&2; exit 1; }
+  git -C "$kit" fetch -q origin
+  [[ -n $(git -C "$kit" branch -r --contains HEAD) ]] || { echo "push the kit's commit to polycurio/kit first" >&2; exit 1; }
+fi
+key=${POLYCURIO_UPDATE_KEY:-$(cat "$HOME/.config/polycurio/update-signing-key" 2>/dev/null || true)}
+[[ -n $key ]] || { echo "no release key: set POLYCURIO_UPDATE_KEY or put it in ~/.config/polycurio/update-signing-key" >&2; exit 1; }
+
+restore() { git checkout -q -- "$PLIST"; }
+trap 'restore' ERR INT
+pb "Set :CFBundleShortVersionString $v"
+pb "Set :CFBundleVersion $((b + 1))"
+
+./build.sh test
+./build.sh app
+out=build/release zip="$APP_NAME-$v-arm64.zip"
+rm -rf $out && mkdir -p $out
+ditto -c -k --sequesterRsrc --keepParent "build/$APP_NAME.app" "$out/$zip"
+print -r -- "$notes" > $out/notes.md
+swiftc -swift-version 5 -target arm64-apple-macos14.0 -o build/sign-release "$kit/Core/Update.swift" "$kit/Tools/sign-release/main.swift"
+url="https://updates.riddlelab.dev/$APP_SLUG/$v/$zip"
+POLYCURIO_UPDATE_KEY=$key ./build/sign-release "$out/$zip" "$v" "$((b + 1))" "$url" "$os" $out/notes.md > "$out/update.json"
+
+if (( dry )); then
+  restore
+  trap - ERR INT
+  cat "$out/update.json"
+  echo "dry run: $out/$zip and $out/update.json built; nothing uploaded, Info.plist put back"
+  exit 0
+fi
+
+dir="updates/$APP_SLUG"
+ssh "$host" "mkdir -p $dir/$v && chmod 755 updates $dir $dir/$v"
+rsync -q --chmod=F644 "$out/$zip" "$host:$dir/$v/$zip"
+rsync -q --chmod=F644 "$out/update.json" "$host:$dir/.update.json.tmp"
+ssh "$host" "mv $dir/.update.json.tmp $dir/update.json"
+[[ $(ssh "$host" "cat $dir/update.json") == $(cat "$out/update.json") ]] || { echo "homelab's update.json does not match what was built" >&2; exit 1; }
+trap - ERR INT
+
+git commit -qam "Version $v"
+git tag -a "v$v" -m "$notes"
+git push -q --atomic origin main "v$v"
+echo "released $APP_NAME $v: $url"
+if curl -fsS --max-time 10 "https://updates.riddlelab.dev/$APP_SLUG/update.json" 2>/dev/null | grep -q "\"version\" : \"$v\""; then
+  echo "live at https://updates.riddlelab.dev/$APP_SLUG/update.json"
+else
+  echo "note: https://updates.riddlelab.dev is not answering with $v yet (is the tunnel up? see homelab services/updates/README.md)" >&2
+fi
