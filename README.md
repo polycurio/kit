@@ -6,8 +6,8 @@ compiles the kit files it needs together with its own, into one module.
 
 | Folder | What | Imports |
 |---|---|---|
-| `Core/` | `SQLite.swift` (a small SQLite wrapper), `KeyCombo.swift` (a shortcut and how it reads), `Update.swift` (release manifest, signature and version checks, `UpdateApp`, `UpdatePref`) | Foundation, SQLite3, Carbon, CryptoKit |
-| `App/` | `Hotkey.swift` (system-wide shortcut), `Updater.swift` (checks, downloads, verifies and installs updates), `UpdatesSection.swift` (the Settings section) | AppKit, SwiftUI |
+| `Core/` | `SQLite.swift` (a small SQLite wrapper), `KeyCombo.swift` (a shortcut and how it reads), `Update.swift` (release manifest, signature and version checks, `UpdateApp`, `UpdatePref`), `Placement.swift` (`centred`: a window in the middle of a screen) | Foundation, SQLite3, Carbon, CryptoKit |
+| `App/` | `Hotkey.swift` (system-wide shortcut), `Updater.swift` (checks, downloads, verifies and installs updates), `UpdatesSection.swift` (the Settings section), `Windows.swift` (`centreOnPointerScreen`, `SettingsKey.watch` for ⌘, in an accessory app), `Log.swift` (`Log.say` to ~/Library/Logs/<App>/, off the main thread) | AppKit, SwiftUI |
 | `Testing/` | `Harness.swift`, the plain test runner every app's tests use | Foundation |
 | `scripts/` | `common.sh` (`sign`, `bundle`, `install_app` for build.sh), `release` | zsh |
 | `Tools/sign-release/` | signs a release zip and writes its `update.json` | |
@@ -22,7 +22,7 @@ In `build.sh`, after `FLAGS=(...)`:
 
 ```zsh
 source Kit/scripts/common.sh
-KIT=(Kit/Core/{SQLite,KeyCombo,Update}.swift Kit/App/{Hotkey,Updater,UpdatesSection}.swift)   # only what the app uses
+KIT=(Kit/Core/{SQLite,KeyCombo,Update,Placement}.swift Kit/App/{Hotkey,Updater,UpdatesSection,Windows,Log}.swift)   # only what the app uses
 # app:   bundle build/App.app App local.app Resources/Info.plist $KIT Sources/Core/*.swift Sources/App/*.swift
 # tests: swiftc ... -o build/tests Kit/Testing/Harness.swift $KIT Sources/Core/*.swift Tests/*.swift
 ```

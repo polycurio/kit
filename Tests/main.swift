@@ -1,3 +1,3 @@
 import Foundation
 
-exit(runAll([("Core", coreTests), ("Update", updateTests)]))
+exit(runAll([("Core", coreTests), ("Update", updateTests), ("Window", windowTests)]))
