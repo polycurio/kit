@@ -57,6 +57,9 @@ with the next kit update and no app's `build.sh` changes.
 | wrapping a library component | an app view that builds the kit's with its own settings (Mneme's `HotkeyRecorder`) |
 | extending a type | `extension Tokens { var cardRadius: CGFloat { panelRadius - 4 } }`, in the app's own files |
 
+See every component, light and dark, without running an app: `./build.sh catalog` draws them to `build/catalog/*.png`
+(glass is drawn on screen by macOS, so it is not in there). Look there first after changing a component.
+
 Also: `makeSettingsWindow(title:pages:size:)` with `SettingsPage(title, symbol, view)` (a toolbar of fixed or
 fitted pages), and `LoginItem.isOn` / `LoginItem.set(_:)` for open at login.
 
