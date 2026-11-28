@@ -52,10 +52,10 @@ extension View {
 
 extension View {
     /// The small grey text under a row or at the foot of a group, in every app's one size.
-    func note() -> some View { modifier(NoteStyle()) }
+    func note() -> some View { modifier(QuietText()) }
 }
 
-private struct NoteStyle: ViewModifier {
+private struct QuietText: ViewModifier {
     @Environment(\.tokens) private var tokens
     func body(content: Content) -> some View { content.font(tokens.caption).foregroundStyle(.secondary) }
 }
