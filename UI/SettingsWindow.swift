@@ -16,9 +16,9 @@ struct SettingsPage {
 
 /// A Mac Settings window: a toolbar of pages, as good Mac apps keep them. With `size`, every page is that size, so
 /// switching pages never resizes or moves the window and a row opening inside a page never makes it jump. Without
-/// it, pages are `width` wide and as tall as their content.
+/// it, pages are `width` wide and as tall as their content. `selected` is the page it opens on.
 @MainActor
-func makeSettingsWindow(title: String, pages: [SettingsPage], size: CGSize? = nil, width: CGFloat = 520) -> NSWindow {
+func makeSettingsWindow(title: String, pages: [SettingsPage], size: CGSize? = nil, width: CGFloat = 520, selected: Int = 0) -> NSWindow {
     let tabs = NSTabViewController()
     tabs.tabStyle = .toolbar
     if size != nil { tabs.transitionOptions = [] }
@@ -34,6 +34,7 @@ func makeSettingsWindow(title: String, pages: [SettingsPage], size: CGSize? = ni
         item.image = NSImage(systemSymbolName: page.symbol, accessibilityDescription: page.title)
         tabs.addTabViewItem(item)
     }
+    tabs.selectedTabViewItemIndex = min(max(selected, 0), pages.count - 1)
     let w = NSWindow(contentViewController: tabs)
     w.styleMask = [.titled, .closable]
     w.title = title
