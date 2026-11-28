@@ -38,3 +38,8 @@ version_newer() {
   done
   return 1
 }
+
+# The UI library and what it needs from Core. Compile it into the app target (not the tests, which have no UI):
+#   bundle ... $KIT_UI <other kit files, without KeyCombo or Numbers> Sources/...
+# A new file in Kit/UI comes with the next kit update; no app's build.sh has to change.
+KIT_UI=(Kit/UI/*.swift Kit/Core/KeyCombo.swift Kit/Core/Numbers.swift)

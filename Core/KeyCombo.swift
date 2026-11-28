@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 import Foundation
 
@@ -42,5 +43,21 @@ public struct KeyCombo: Codable, Equatable, Hashable {
             kVK_ANSI_4: "4", kVK_ANSI_5: "5", kVK_ANSI_6: "6", kVK_ANSI_7: "7", kVK_ANSI_8: "8", kVK_ANSI_9: "9",
         ]
         return keys[Int(keyCode)] ?? "Key \(keyCode)"
+    }
+}
+
+/// AppKit's modifier flags as the Carbon flags a KeyCombo keeps (Caps Lock, fn and the rest are dropped).
+public func carbonModifiers(_ flags: NSEvent.ModifierFlags) -> UInt32 {
+    var m = 0
+    if flags.contains(.command) { m |= cmdKey }
+    if flags.contains(.shift) { m |= shiftKey }
+    if flags.contains(.option) { m |= optionKey }
+    if flags.contains(.control) { m |= controlKey }
+    return UInt32(m)
+}
+
+extension KeyCombo {
+    public init(event: NSEvent) {
+        self.init(keyCode: UInt32(event.keyCode), modifiers: carbonModifiers(event.modifierFlags))
     }
 }
