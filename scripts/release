@@ -82,6 +82,7 @@ ssh "$host" "mv $dir/.update.json.tmp $dir/update.json"
 [[ $(ssh "$host" "cat $dir/update.json") == $(cat "$out/update.json") ]] || echo "warning: homelab's update.json does not match what was built; check $host:$dir" >&2
 git push -q --atomic origin main "v$v" || { echo "$v is live but the push failed: run  git push --atomic origin main v$v" >&2; exit 1; }
 echo "released $APP_NAME $v: $url"
+echo "share: https://updates.riddlelab.dev/$APP_SLUG (always the latest release)"
 if curl -fsS --max-time 10 "https://updates.riddlelab.dev/$APP_SLUG/update.json" 2>/dev/null | grep -q "\"version\" : \"$v\""; then
   echo "live at https://updates.riddlelab.dev/$APP_SLUG/update.json"
 else

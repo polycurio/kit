@@ -88,6 +88,9 @@ Kit/scripts/release --dry-run 0.5 "What changed"   # build, sign, print the mani
 Kit/scripts/release 0.5 "What changed"             # …then commit and tag, upload to homelab, swap update.json, push
 ```
 
+To send someone an app: `https://updates.riddlelab.dev/<slug>` (for example `/mneme`) is a page that always offers
+the latest release, checks they are on a Mac that can run it, and starts the download with the steps to open it.
+
 The release key is `~/.config/polycurio/update-signing-key` (or `POLYCURIO_UPDATE_KEY`); its public half is
 `UpdateApp.releaseKey`, compiled into every app. Releases are served by homelab (`polycurio/homelab`,
 `services/updates`) at `https://updates.riddlelab.dev/<slug>/update.json` through a Cloudflare Tunnel.
