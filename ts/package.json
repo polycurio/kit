@@ -1,0 +1,1 @@
+{"name":"@polycurio/kit-ts","private":true,"type":"module","scripts":{"test":"bun test","check":"bun test"}}

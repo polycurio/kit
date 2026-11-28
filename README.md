@@ -10,7 +10,8 @@ compiles the kit files it needs together with its own, into one module.
 | `App/` | `Hotkey.swift` (system-wide shortcut), `Updater.swift` (checks, downloads, verifies and installs updates), `UpdatesSection.swift` (the Settings section), `Windows.swift` (`centreOnPointerScreen`, `SettingsKey.watch` for ⌘, in an accessory app), `Log.swift` (`Log.say` to ~/Library/Logs/<App>/, off the main thread) | AppKit, SwiftUI |
 | `UI/` | the UI library (below) | SwiftUI, AppKit, ServiceManagement |
 | `Testing/` | `Harness.swift`, the plain test runner every app's tests use | Foundation |
-| `scripts/` | `common.sh` (`sign`, `bundle`, `install_app` for build.sh), `release` | zsh |
+| `scripts/` | `common.sh` (`sign`, `bundle`, `install_app` for build.sh), `release`, `sync`, `leaks` (fails when `ts/` holds a real home path, user name, email, a private word from `~/.config/polycurio/leak-words` (kept off this repo) or a token) | zsh |
+| `ts/` | shared TypeScript for Bun tools (org/0008): `read/` (Claude chat readers) and `map/` (the code map; `baseline.ts` so far). No apps compile it; `bun test` inside, run by `./build.sh test`. Code only: no private paths or data | Bun (`bun:sqlite`, `node:fs`) |
 | `Tools/sign-release/` | signs a release zip and writes its `update.json` | |
 
 ## Use it in an app

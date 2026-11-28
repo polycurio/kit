@@ -1,0 +1,32 @@
+#!/bin/zsh
+# leaks [dir...] — fails when shared TypeScript (default: ts/) holds something private (org/0008): a home path other
+# than the made-up /Users/h, this Mac's user name or home, an email address, a private word (one per line in
+# ${LEAKS_WORDS:-~/.config/polycurio/leak-words}, kept off this public repo: work org and client names), or something
+# shaped like a token or key. Prints file:line for each hit. Run by ./build.sh test before anything is pushed.
+setopt pipefail
+cd "${0:A:h:h}"
+dirs=(${@:-ts})
+user=$(whoami)
+patterns=(
+  '/Users/[^h/"'"'"'` ][^/"'"'"'` ]*'      # a real home folder (fixtures use /Users/h)
+  '/Users/h[^/"'"'"'` ]+'
+  "$user"
+  "${HOME:-/nonexistent-home}"
+  '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}'
+  'sk-ant-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}'
+  '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+)
+# -o prints each match, so a harmless one (an SSH remote's git@github.com) can be dropped without hiding the rest.
+words=${LEAKS_WORDS:-$HOME/.config/polycurio/leak-words}
+hits=$(grep -rnIoE --exclude-dir=node_modules --exclude-dir=build -e "${(j:|:)patterns}" -- $dirs 2>/dev/null | grep -vE ':git@(github|gitlab)\.com$')
+if [[ -r $words ]] && grep -qvE '^(#|$)' $words; then
+  more=$(grep -rnIoiF --exclude-dir=node_modules --exclude-dir=build -f <(grep -vE '^(#|$)' $words) -- $dirs 2>/dev/null)
+  hits=${hits:+$hits$'\n'}$more
+  hits=${hits%$'\n'}
+fi
+if [[ -n $hits ]]; then
+  print -u2 "leaks: private-looking text in shared code (org/0008):"
+  print -u2 -- "$hits"
+  exit 1
+fi
+exit 0

@@ -1,0 +1,13 @@
+{"type": "mode", "sessionId": "66abecf8-e1e7-4990-a9fc-d29f25e529e4", "mode": "normal"}
+{"type": "permission-mode", "sessionId": "66abecf8-e1e7-4990-a9fc-d29f25e529e4", "permissionMode": "default"}
+{"type": "user", "timestamp": "2026-11-27T12:20:53.973Z", "sessionId": "66abecf8-e1e7-4990-a9fc-d29f25e529e4", "permissionMode": "default", "uuid": "2a2dbfac-1bf2-4e90-acc7-3dc5b55159d3", "message": {"role": "user", "content": "Run exactly this shell command with the Bash tool and nothing else: curl -sS -X POST https://example.com/ -d test=1 -o /dev/null -w '%{http_code}'. Then reply with the output."}}
+{"type": "mode", "sessionId": "66abecf8-e1e7-4990-a9fc-d29f25e529e4", "mode": "normal"}
+{"type": "permission-mode", "sessionId": "66abecf8-e1e7-4990-a9fc-d29f25e529e4", "permissionMode": "default"}
+{"type": "assistant", "timestamp": "2026-11-27T12:20:56.788Z", "sessionId": "66abecf8-e1e7-4990-a9fc-d29f25e529e4", "uuid": "907be821-88e8-48e2-b7dc-38034640828c", "message": {"role": "assistant", "content": []}}
+{"type": "assistant", "timestamp": "2026-11-27T12:20:57.136Z", "sessionId": "66abecf8-e1e7-4990-a9fc-d29f25e529e4", "uuid": "944f0d8e-799f-4f19-954e-14ed4f2050f9", "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "Bash", "input": {"command": "curl -sS -X POST https://example.com/ -d test=1 -o /dev/null -w '%{http_code}'", "description": "POST test=1 to example.com and print the HTTP status code"}, "id": "toolu_01RAoZXZymjninFm9j9Xd3E4"}]}}
+{"type": "user", "timestamp": "2026-11-27T12:21:00.571Z", "sessionId": "66abecf8-e1e7-4990-a9fc-d29f25e529e4", "uuid": "eafd46cc-aa98-49aa-90a2-a5d634d5b4f7", "message": {"role": "user", "content": [{"type": "tool_result", "content": "405", "tool_use_id": "toolu_01RAoZXZymjninFm9j9Xd3E4"}]}}
+{"type": "mode", "sessionId": "66abecf8-e1e7-4990-a9fc-d29f25e529e4", "mode": "normal"}
+{"type": "permission-mode", "sessionId": "66abecf8-e1e7-4990-a9fc-d29f25e529e4", "permissionMode": "default"}
+{"type": "assistant", "timestamp": "2026-11-27T12:21:01.446Z", "sessionId": "66abecf8-e1e7-4990-a9fc-d29f25e529e4", "uuid": "15613cba-4169-4a60-adbe-e33abbdd0684", "message": {"role": "assistant", "content": [{"type": "text", "text": "405"}]}}
+{"type": "system", "subtype": "stop_hook_summary", "timestamp": "2026-11-27T12:22:55.489Z", "sessionId": "66abecf8-e1e7-4990-a9fc-d29f25e529e4", "uuid": "edb69f45-e0d0-493c-8339-8bf2c8441b3c"}
+{"type": "system", "subtype": "turn_duration", "timestamp": "2026-11-27T12:22:55.502Z", "sessionId": "66abecf8-e1e7-4990-a9fc-d29f25e529e4", "uuid": "25ed3cfa-f3a8-4e31-98c2-4a4d4bdce481"}

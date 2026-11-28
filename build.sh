@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Builds and runs the kit's own tests with swiftc (no Xcode or SwiftPM), at the oldest macOS any app targets.
+# Builds and runs the kit's own tests with swiftc (no Xcode or SwiftPM), at the oldest macOS any app targets,
+# then the shared TypeScript tests in ts/ with bun.
 #   ./build.sh test [filter]
 #   ./build.sh catalog         every UI component drawn to build/catalog/*.png, light and dark
 set -euo pipefail
@@ -11,6 +12,9 @@ case "${1:-test}" in
     ./build/tests "${@:2}"
     zsh Tests/release.zsh
     zsh Tests/sync.zsh
+    zsh Tests/leaks.zsh
+    scripts/leaks         # nothing private in shared TypeScript (org/0008)
+    (cd ts && bun test)   # shared TypeScript (org/0008); the Swift build above never reads ts/
     ;;
   catalog)
     swiftc -swift-version 5 -target arm64-apple-macos14.0 -parse-as-library -o build/catalog-tool UI/*.swift Core/{KeyCombo,Numbers}.swift Tools/catalog/main.swift
