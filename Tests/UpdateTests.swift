@@ -41,10 +41,10 @@ private func manifest(_ zip: Data, version: String, key: Curve25519.Signing.Priv
                         privateKey: key.rawRepresentation.base64EncodedString())
 }
 
-private final class Box<T>: @unchecked Sendable { var value: T? }
+private final class ResultHolder<T>: @unchecked Sendable { var value: T? }
 
 private func wait<T: Sendable>(_ body: @escaping @Sendable () async -> T) -> T {
-    let box = Box<T>(), done = DispatchSemaphore(value: 0)
+    let box = ResultHolder<T>(), done = DispatchSemaphore(value: 0)
     Task.detached { box.value = await body(); done.signal() }
     done.wait()
     return box.value!

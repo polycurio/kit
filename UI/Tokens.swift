@@ -15,8 +15,18 @@ struct Tokens {
     var warning: Color = .orange
     /// Went wrong.
     var danger: Color = .red
-    /// The small grey line under a row.
-    var caption: Font = .caption
+    /// Small text: the grey line under a row, a footnote, a warning. One size in every app.
+    var caption: Font = .system(size: 11)
+    /// One readable column: rows never stretch past it, and a wider window adds even margins.
+    var pageWidth: CGFloat = 720
+    /// Two columns side by side, on pages that allow them.
+    var wideWidth: CGFloat = 1180
+    /// The narrowest a column may be before a page falls back to one.
+    var columnWidth: CGFloat = 480
+    /// Between groups on a page.
+    var gap: CGFloat = 22
+    /// Around a page's content.
+    var margin: CGFloat = 20
 
     /// What every window starts from. Set it in the app's launch code, before the first window is made.
     nonisolated(unsafe) static var app = Tokens()
@@ -38,4 +48,14 @@ extension View {
     func tokens(_ change: @escaping (inout Tokens) -> Void) -> some View {
         transformEnvironment(\.tokens, transform: change)
     }
+}
+
+extension View {
+    /// The small grey text under a row or at the foot of a group, in every app's one size.
+    func note() -> some View { modifier(NoteStyle()) }
+}
+
+private struct NoteStyle: ViewModifier {
+    @Environment(\.tokens) private var tokens
+    func body(content: Content) -> some View { content.font(tokens.caption).foregroundStyle(.secondary) }
 }

@@ -48,12 +48,12 @@ with the next kit update and no app's `build.sh` changes.
 
 | Web | Here |
 |---|---|
-| a component | a SwiftUI `View`: `ShortcutRecorder`, `NumberBox`, `NumberSlider`, `ResetButton`, `StatusRow` |
+| a component | a SwiftUI `View`: `ShortcutRecorder`, `NumberBox`, `NumberSlider`, `ResetButton`, `StatusRow`, `Box` + `BoxRow`, `PageScroll` + `Columns` |
 | props | the view's init arguments (`StatusRow("Accessibility", detail: …, granted: ok) { ask() }`) |
 | `children` / slots | `@ViewBuilder` arguments |
 | CSS variables, a theme provider | `Tokens`: `Tokens.app` set once at launch, `.tokens { $0.ok = .mint }` for one part of a window |
 | a style variant / render prop | `.statusRowStyle(.iconLeading)`; an app makes its own with `StatusRowStyle { row in … }` |
-| a utility class | a view modifier: `.glassPanel()`, `.glassSurface(shape)`, `.glassCapsule(tint:)`, `.glassButton()` |
+| a utility class | a view modifier: `.note()` (small grey text), `.pageFrame()`, `.glassPanel()`, `.glassSurface(shape)`, `.glassCapsule(tint:)`, `.glassButton()` |
 | wrapping a library component | an app view that builds the kit's with its own settings (Mneme's `HotkeyRecorder`) |
 | extending a type | `extension Tokens { var cardRadius: CGFloat { panelRadius - 4 } }`, in the app's own files |
 

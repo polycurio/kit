@@ -34,6 +34,7 @@ let uiTests: [TestCase] = [
         let saved = Tokens.app
         defer { Tokens.app = saved }
         expectEqual(EnvironmentValues().tokens.panelRadius, 14)
+        expectEqual(Tokens().pageWidth, 720)
         Tokens.app.panelRadius = 18
         expectEqual(EnvironmentValues().tokens.panelRadius, 18)
         var e = EnvironmentValues()
@@ -49,5 +50,10 @@ let uiTests: [TestCase] = [
         expectEqual(after.row.detail, "Can paste.")
         expectEqual(plain.row.detail, "To capture.")
         expectEqual(before.row.actionTitle, "Allow…")
+    },
+    test("should fit two columns only when both reach the column width with the gap between") {
+        expect(fitsTwoColumns(982, column: 480, gap: 22))
+        expect(!fitsTwoColumns(981, column: 480, gap: 22))
+        expect(!fitsTwoColumns(0, column: 480, gap: 22))
     },
 ]
