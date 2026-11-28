@@ -7,11 +7,21 @@ extension View {
         modifier(GlassPanel(radius: cornerRadius))
     }
 
-    @ViewBuilder func glassCapsule() -> some View {
+    /// Glass in any shape.
+    @ViewBuilder func glassSurface<S: Shape>(_ shape: S) -> some View {
         if #available(macOS 26.0, *) {
-            self.glassEffect(.regular.interactive(), in: Capsule())
+            self.glassEffect(.regular, in: shape)
         } else {
-            self.background(.regularMaterial, in: Capsule())
+            self.background(.regularMaterial, in: shape)
+        }
+    }
+
+    /// A glass capsule that answers the pointer, optionally tinted.
+    @ViewBuilder func glassCapsule(tint: Color? = nil) -> some View {
+        if #available(macOS 26.0, *) {
+            self.glassEffect(tint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: Capsule())
+        } else {
+            self.background(tint.map { AnyShapeStyle($0.opacity(0.35)) } ?? AnyShapeStyle(.regularMaterial), in: Capsule())
         }
     }
 

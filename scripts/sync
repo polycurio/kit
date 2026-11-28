@@ -1,0 +1,48 @@
+#!/bin/zsh
+# Moves every app onto the kit's latest pushed main, so a fix made once in the kit reaches all of them.
+#   scripts/sync [--push] [app root...]
+# The apps are the roots listed in ~/.config/polycurio/apps (one per line, ~ allowed), or the ones given. For each:
+# skipped when it is not on main or has uncommitted changes; otherwise Kit moves to origin/main, the app's check runs
+# (CHECK in its kit.conf, or "./build.sh test && ./build.sh app"), and on success the new Kit is committed ("Kit:
+# <the kit's latest subject>") and, with --push, pushed. A failing check puts Kit back and leaves the app as it was.
+set -uo pipefail
+push=0
+[[ ${1:-} == --push ]] && { push=1; shift; }
+list=${POLYCURIO_APPS:-$HOME/.config/polycurio/apps}
+if (( $# )); then apps=("$@")
+elif [[ -f $list ]]; then apps=(${(f)"$(grep -v '^\s*#' $list | grep -v '^\s*$')"})
+else print -u2 "no apps: give app roots or list them in $list"; exit 2
+fi
+
+typeset -A result
+for root in $apps; do
+  root=${~root}
+  name=${root:t}
+  [[ $name == bar ]] && name=${root:h:h:t}
+  if [[ ! -d $root/Kit ]]; then result[$name]="skipped: no Kit/ in $root"; continue; fi
+  if [[ $(git -C $root rev-parse --abbrev-ref HEAD) != main ]]; then result[$name]="skipped: not on main"; continue; fi
+  if [[ -n $(git -C $root status --porcelain -- .) ]]; then result[$name]="skipped: uncommitted changes"; continue; fi
+  old=$(git -C $root/Kit rev-parse HEAD)
+  git -C $root/Kit fetch -q origin main || { result[$name]="skipped: could not fetch the kit"; continue; }
+  new=$(git -C $root/Kit rev-parse origin/main)
+  if [[ $old == $new ]]; then result[$name]="up to date"; continue; fi
+  git -C $root/Kit checkout -q $new
+  check="./build.sh test && ./build.sh app"
+  [[ -f $root/kit.conf ]] && { c=$(source $root/kit.conf; print -r -- ${CHECK:-}); [[ -n $c ]] && check=$c; }
+  print "== $name: Kit ${old:0:7} → ${new:0:7}, $check"
+  if (cd $root && zsh -c "$check") > ${TMPDIR:-/tmp}/kit-sync-$name.log 2>&1; then
+    subject=$(git -C $root/Kit log -1 --format=%s $new)
+    git -C $root add Kit && git -C $root commit -q -m "Kit: $subject" -- Kit
+    if (( push )); then
+      git -C $root push -q origin main && result[$name]="moved to ${new:0:7}, pushed" || result[$name]="moved to ${new:0:7}, committed; push failed"
+    else
+      result[$name]="moved to ${new:0:7}, committed (not pushed)"
+    fi
+  else
+    git -C $root/Kit checkout -q $old
+    result[$name]="check failed, Kit left at ${old:0:7} (log: ${TMPDIR:-/tmp}/kit-sync-$name.log)"
+  fi
+done
+
+print
+for n in ${(ok)result}; do print "$n: $result[$n]"; done

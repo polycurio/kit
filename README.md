@@ -6,8 +6,9 @@ compiles the kit files it needs together with its own, into one module.
 
 | Folder | What | Imports |
 |---|---|---|
-| `Core/` | `SQLite.swift` (a small SQLite wrapper), `KeyCombo.swift` (a shortcut and how it reads), `Update.swift` (release manifest, signature and version checks, `UpdateApp`, `UpdatePref`), `Placement.swift` (`centred`: a window in the middle of a screen) | Foundation, SQLite3, Carbon, CryptoKit |
+| `Core/` | `SQLite.swift` (a small SQLite wrapper), `KeyCombo.swift` (a shortcut, how it reads, `KeyCombo(event:)`), `Numbers.swift` (`stepped`, `nudge`), `Update.swift` (release manifest, signature and version checks, `UpdateApp`, `UpdatePref`), `Placement.swift` (`centred`: a window in the middle of a screen) | Foundation, SQLite3, Carbon, CryptoKit |
 | `App/` | `Hotkey.swift` (system-wide shortcut), `Updater.swift` (checks, downloads, verifies and installs updates), `UpdatesSection.swift` (the Settings section), `Windows.swift` (`centreOnPointerScreen`, `SettingsKey.watch` for ⌘, in an accessory app), `Log.swift` (`Log.say` to ~/Library/Logs/<App>/, off the main thread) | AppKit, SwiftUI |
+| `UI/` | the UI library (below) | SwiftUI, AppKit, ServiceManagement |
 | `Testing/` | `Harness.swift`, the plain test runner every app's tests use | Foundation |
 | `scripts/` | `common.sh` (`sign`, `bundle`, `install_app` for build.sh), `release` | zsh |
 | `Tools/sign-release/` | signs a release zip and writes its `update.json` | |
@@ -23,7 +24,7 @@ In `build.sh`, after `FLAGS=(...)`:
 ```zsh
 source Kit/scripts/common.sh
 KIT=(Kit/Core/{SQLite,KeyCombo,Update,Placement}.swift Kit/App/{Hotkey,Updater,UpdatesSection,Windows,Log}.swift)   # only what the app uses
-# app:   bundle build/App.app App local.app Resources/Info.plist $KIT Sources/Core/*.swift Sources/App/*.swift
+# app:   bundle build/App.app App local.app Resources/Info.plist $KIT ${KIT_UI:|KIT} Sources/Core/*.swift Sources/App/*.swift
 # tests: swiftc ... -o build/tests Kit/Testing/Harness.swift $KIT Sources/Core/*.swift Tests/*.swift
 ```
 
@@ -36,7 +37,43 @@ updater.start()
 // Settings: UpdatesSection(updater: updater) inside a Form
 ```
 
-Move an app to a newer kit: `git submodule update --remote Kit && ./build.sh test`, then commit `Kit`.
+Move an app to a newer kit: `git submodule update --remote Kit && ./build.sh test`, then commit `Kit`. Or move them
+all: `scripts/sync [--push]` from the kit (below).
+
+## The UI library (`UI/`)
+
+Like a component package in web work: one place for the controls the apps share, each app compiling the same files.
+An app adds `$KIT_UI` (from `common.sh`) to its app build; it is a glob, so a component added here reaches every app
+with the next kit update and no app's `build.sh` changes.
+
+| Web | Here |
+|---|---|
+| a component | a SwiftUI `View`: `ShortcutRecorder`, `NumberBox`, `NumberSlider`, `ResetButton`, `StatusRow` |
+| props | the view's init arguments (`StatusRow("Accessibility", detail: …, granted: ok) { ask() }`) |
+| `children` / slots | `@ViewBuilder` arguments |
+| CSS variables, a theme provider | `Tokens`: `Tokens.app` set once at launch, `.tokens { $0.ok = .mint }` for one part of a window |
+| a style variant / render prop | `.statusRowStyle(.iconLeading)`; an app makes its own with `StatusRowStyle { row in … }` |
+| a utility class | a view modifier: `.glassPanel()`, `.glassSurface(shape)`, `.glassCapsule(tint:)`, `.glassButton()` |
+| wrapping a library component | an app view that builds the kit's with its own settings (Mneme's `HotkeyRecorder`) |
+| extending a type | `extension Tokens { var cardRadius: CGFloat { panelRadius - 4 } }`, in the app's own files |
+
+Also: `makeSettingsWindow(title:pages:size:)` with `SettingsPage(title, symbol, view)` (a toolbar of fixed or
+fitted pages), and `LoginItem.isOn` / `LoginItem.set(_:)` for open at login.
+
+Everything compiles into the app's own module, so an app can extend any kit type; it cannot have a file or a type of
+the same name (the build says so). Kit code holds no app's names or rules: what differs between apps is an argument,
+a token or a style.
+
+## Move every app to the latest kit
+
+```zsh
+scripts/sync            # each app: Kit → origin/main, its check, commit "Kit: <subject>"
+scripts/sync --push     # …and push
+```
+
+The apps are listed in `~/.config/polycurio/apps`, one root per line. An app not on `main` or with uncommitted
+changes is skipped; one whose check fails keeps its old Kit. The check is `CHECK` in the app's `kit.conf`, or
+`./build.sh test && ./build.sh app`.
 
 ## Release an app
 
