@@ -27,3 +27,14 @@ install_app() {
   rm -rf "$HOME/Applications/$name" && mv "$HOME/Applications/$name.new" "$HOME/Applications/$name"
   echo "installed ~/Applications/$name"
 }
+
+# version_newer <candidate> <current>: true when candidate is later, by the rule the apps use (versionIsNewer in
+# Core/Update.swift): numbers part by part, a missing part is 0, so 0.5.0 is not newer than 0.5.
+version_newer() {
+  local -a a b; a=(${(s:.:)1}) b=(${(s:.:)2}); local i x y
+  for (( i = 1; i <= ${#a} || i <= ${#b}; i++ )); do
+    x=$(( 10#${a[i]:-0} )) y=$(( 10#${b[i]:-0} ))
+    (( x != y )) && { (( x > y )); return; }
+  done
+  return 1
+}

@@ -44,7 +44,7 @@ From the app's root, with `kit.conf` there (`APP_NAME=Mneme APP_SLUG=mneme BUNDL
 
 ```zsh
 Kit/scripts/release --dry-run 0.5 "What changed"   # build, sign, print the manifest; nothing leaves the Mac
-Kit/scripts/release 0.5 "What changed"             # …then upload to homelab, swap update.json, tag, push
+Kit/scripts/release 0.5 "What changed"             # …then commit and tag, upload to homelab, swap update.json, push
 ```
 
 The release key is `~/.config/polycurio/update-signing-key` (or `POLYCURIO_UPDATE_KEY`); its public half is

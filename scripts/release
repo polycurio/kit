@@ -20,12 +20,12 @@ PLIST=${PLIST:-Resources/Info.plist}
 host=${POLYCURIO_UPDATES_SSH:-homelab.local}
 kit=${0:A:h:h}
 pb() { /usr/libexec/PlistBuddy -c "$1" "$PLIST"; }
+source "$kit/scripts/common.sh"
 
 [[ $v =~ '^[0-9]+(\.[0-9]+)+$' ]] || { echo "not a version: $v" >&2; exit 2; }
 cur=$(pb "Print CFBundleShortVersionString") b=$(pb "Print CFBundleVersion") os=$(pb "Print LSMinimumSystemVersion")
 [[ $(pb "Print CFBundleIdentifier") == $BUNDLE_ID ]] || { echo "kit.conf says $BUNDLE_ID but $PLIST disagrees" >&2; exit 1; }
-autoload -Uz is-at-least
-[[ $v != $cur ]] && is-at-least $cur $v || { echo "$v is not newer than $cur" >&2; exit 1; }
+version_newer $v $cur || { echo "$v is not newer than $cur" >&2; exit 1; }
 
 if (( ! dry )); then
   [[ $(git branch --show-current) == main ]] || { echo "release from main" >&2; exit 1; }
@@ -33,12 +33,19 @@ if (( ! dry )); then
   [[ -z $(git -C "$kit" status --porcelain) ]] || { echo "the kit has uncommitted changes" >&2; exit 1; }
   git -C "$kit" fetch -q origin
   [[ -n $(git -C "$kit" branch -r --contains HEAD) ]] || { echo "push the kit's commit to polycurio/kit first" >&2; exit 1; }
+  # Everything that could stop the commit, tag or push is checked before anything goes live.
+  git fetch -q origin
+  [[ $(git rev-parse HEAD) == $(git rev-parse origin/main) ]] || { echo "main is not the same as origin/main: pull or push first" >&2; exit 1; }
+  [[ -z $(git tag -l "v$v") && -z $(git ls-remote --tags origin "refs/tags/v$v") ]] || { echo "tag v$v already exists" >&2; exit 1; }
+  ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" true || { echo "cannot reach $host over SSH" >&2; exit 1; }
 fi
 key=${POLYCURIO_UPDATE_KEY:-$(cat "$HOME/.config/polycurio/update-signing-key" 2>/dev/null || true)}
 [[ -n $key ]] || { echo "no release key: set POLYCURIO_UPDATE_KEY or put it in ~/.config/polycurio/update-signing-key" >&2; exit 1; }
 
-restore() { git checkout -q -- "$PLIST"; }
-trap 'restore' ERR INT
+saved=$(mktemp); cp "$PLIST" "$saved"
+restore() { cp "$saved" "$PLIST"; }
+trap 'restore' ERR
+trap 'restore; exit 130' INT TERM
 pb "Set :CFBundleShortVersionString $v"
 pb "Set :CFBundleVersion $((b + 1))"
 
@@ -54,23 +61,26 @@ POLYCURIO_UPDATE_KEY=$key ./build/sign-release "$out/$zip" "$v" "$((b + 1))" "$u
 
 if (( dry )); then
   restore
-  trap - ERR INT
+  trap - ERR INT TERM
   cat "$out/update.json"
   echo "dry run: $out/$zip and $out/update.json built; nothing uploaded, Info.plist put back"
   exit 0
 fi
 
+# Commit and tag before anything goes live (undone if the upload fails), push once it is live.
+git commit -qam "Version $v"
+git tag -a "v$v" -m "$notes"
+trap 'git tag -d "v$v" >/dev/null; git reset -q --hard HEAD~1; echo "upload failed: nothing went live, the version commit and tag were undone" >&2' ERR
+trap 'git tag -d "v$v" >/dev/null; git reset -q --hard HEAD~1; exit 130' INT TERM
 dir="updates/$APP_SLUG"
 ssh "$host" "mkdir -p $dir/$v && chmod 755 updates $dir $dir/$v"
 rsync -q --chmod=F644 "$out/$zip" "$host:$dir/$v/$zip"
 rsync -q --chmod=F644 "$out/update.json" "$host:$dir/.update.json.tmp"
+trap - ERR INT TERM
+# From here the release is live: never undo the commit or reuse the version.
 ssh "$host" "mv $dir/.update.json.tmp $dir/update.json"
-[[ $(ssh "$host" "cat $dir/update.json") == $(cat "$out/update.json") ]] || { echo "homelab's update.json does not match what was built" >&2; exit 1; }
-trap - ERR INT
-
-git commit -qam "Version $v"
-git tag -a "v$v" -m "$notes"
-git push -q --atomic origin main "v$v"
+[[ $(ssh "$host" "cat $dir/update.json") == $(cat "$out/update.json") ]] || echo "warning: homelab's update.json does not match what was built; check $host:$dir" >&2
+git push -q --atomic origin main "v$v" || { echo "$v is live but the push failed: run  git push --atomic origin main v$v" >&2; exit 1; }
 echo "released $APP_NAME $v: $url"
 if curl -fsS --max-time 10 "https://updates.riddlelab.dev/$APP_SLUG/update.json" 2>/dev/null | grep -q "\"version\" : \"$v\""; then
   echo "live at https://updates.riddlelab.dev/$APP_SLUG/update.json"

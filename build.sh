@@ -8,5 +8,6 @@ case "${1:-test}" in
   test)
     swiftc -swift-version 5 -target arm64-apple-macos14.0 -o build/tests Core/*.swift App/*.swift Testing/*.swift Tests/*.swift
     ./build/tests "${@:2}"
+    zsh Tests/release.zsh
     ;;
 esac
