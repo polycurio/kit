@@ -2,26 +2,20 @@ import AppKit
 import SwiftUI
 
 // The kit's components, drawn into PNGs in light and dark without opening a window (like a Storybook page): look at a
-// change here before it reaches the apps. Glass is drawn by the window server on screen, so it is not in here.   ./build.sh catalog  →  build/catalog/<page>-<light|dark>.png
+// change here before it reaches the apps.   ./build.sh catalog  →  build/catalog/<page>-<light|dark>.png
 
 @MainActor func write(_ view: some View, dark: Bool, _ out: String) {
     let h = NSHostingView(rootView: view.padding(.vertical, 8).background(Color(nsColor: .windowBackgroundColor)))
-    h.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     let size = h.fittingSize
-    // AppKit draws some controls (the slider) only inside a window: one far off every screen, never shown.
+    // In a real window far off every screen, captured as macOS composites it: controls and glass both show.
     let w = NSWindow(contentRect: CGRect(origin: CGPoint(x: -30000, y: -30000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-    w.appearance = h.appearance
+    w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    w.backgroundColor = .windowBackgroundColor
     w.contentView = h
-    h.layoutSubtreeIfNeeded()
-    h.displayIfNeeded()
-    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
-                               samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-    rep.size = size
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    h.displayIgnoringOpacity(h.bounds, in: NSGraphicsContext.current!)
-    NSGraphicsContext.restoreGraphicsState()
-    try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
+    w.orderFrontRegardless()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    Snapshot.write(w, to: out)
+    w.orderOut(nil)
 }
 
 struct Page<Content: View>: View {
@@ -62,12 +56,33 @@ struct Controls: View {
     }
 }
 
+struct Glass: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("glassPanel(), Box and BoxRow").note()
+            Box(title: "Needs you", count: 2) {
+                BoxRow { Text("Approve the release of Mneme 0.5") }
+                BoxRow { Text("Answer: which voice for replies?") }
+            }
+            .frame(width: 440)
+            Text("glassCapsule(), glassCapsule(tint:)").note()
+            HStack {
+                Label("Moved 3 items to the Trash", systemImage: "checkmark.circle").padding(.horizontal, 16).padding(.vertical, 10).glassCapsule()
+                Text("Tinted").padding(.horizontal, 16).padding(.vertical, 10).glassCapsule(tint: .accentColor)
+            }
+            Text("glassButton(), glassButton(prominent: true)").note()
+            HStack { Button("Not Now") {}.glassButton(); Button("Continue") {}.glassButton(prominent: true) }
+        }
+        .padding(20)
+    }
+}
+
 @main struct Catalog {
     @MainActor static func main() {
         NSApplication.shared.setActivationPolicy(.prohibited)
         let dir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "build/catalog"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let pages: [(String, AnyView)] = [("status-rows", AnyView(StatusRows())), ("controls", AnyView(Controls()))]
+        let pages: [(String, AnyView)] = [("status-rows", AnyView(StatusRows())), ("controls", AnyView(Controls())), ("glass", AnyView(Glass()))]
         for (name, view) in pages {
             for dark in [false, true] { write(view, dark: dark, "\(dir)/\(name)-\(dark ? "dark" : "light").png") }
         }

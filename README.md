@@ -57,8 +57,9 @@ with the next kit update and no app's `build.sh` changes.
 | wrapping a library component | an app view that builds the kit's with its own settings (Mneme's `HotkeyRecorder`) |
 | extending a type | `extension Tokens { var cardRadius: CGFloat { panelRadius - 4 } }`, in the app's own files |
 
-See every component, light and dark, without running an app: `./build.sh catalog` draws them to `build/catalog/*.png`
-(glass is drawn on screen by macOS, so it is not in there). Look there first after changing a component.
+See every component, light and dark, without running an app: `./build.sh catalog` draws them to `build/catalog/*.png`,
+glass included. Look there first after changing a component. An app's own `--snapshot` mode uses the same
+`Snapshot.write(window, to:)`: the window as macOS composites it, with no Screen Recording permission.
 
 Also: `makeSettingsWindow(title:pages:size:)` with `SettingsPage(title, symbol, view)` (a toolbar of fixed or
 fitted pages), and `LoginItem.isOn` / `LoginItem.set(_:)` for open at login.
