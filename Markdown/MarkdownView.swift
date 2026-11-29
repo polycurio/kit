@@ -1,0 +1,128 @@
+import AppKit
+import SwiftUI
+
+// The one view for metis's words in every app: parses once (cached) and draws natively, or in a web view when the
+// house-wide switch says web. Both renderers take their sizes and colours from the same MdStyle, so a look is
+// changed in one place.
+
+public enum MdRenderer: String, Sendable { case native, web }
+
+/// How one leaf is lit while the voice reads it (see MdSpeech): already said, being said (the word's range in
+/// the leaf's plain text), not yet said, or no speech at all.
+public enum MdShade: Equatable, Sendable { case full, said, now(NSRange), ahead }
+
+public struct MdStyle: Sendable {
+    public var size: CGFloat
+    public var lineSpacing: CGFloat
+    public var blockGap: CGFloat
+    public var headingScale: [CGFloat]          // h1…h6, times `size`
+    public var codeSize: CGFloat
+    public var codeBackground: Color
+    public var quoteBar: Color
+    public var tableLine: Color
+    public var link: Color
+    public var maxPictureHeight: CGFloat
+    public var codeColors: [MdTokenKind: Color]
+
+    public init(size: CGFloat, lineSpacing: CGFloat, blockGap: CGFloat, headingScale: [CGFloat] = [1.45, 1.25, 1.1, 1, 1, 1],
+                codeSize: CGFloat, codeBackground: Color = Color.primary.opacity(0.07), quoteBar: Color = Color.primary.opacity(0.22),
+                tableLine: Color = Color.primary.opacity(0.14), link: Color = .accentColor, maxPictureHeight: CGFloat,
+                codeColors: [MdTokenKind: Color] = MdStyle.defaultCodeColors) {
+        self.size = size; self.lineSpacing = lineSpacing; self.blockGap = blockGap; self.headingScale = headingScale
+        self.codeSize = codeSize; self.codeBackground = codeBackground; self.quoteBar = quoteBar; self.tableLine = tableLine
+        self.link = link; self.maxPictureHeight = maxPictureHeight; self.codeColors = codeColors
+    }
+
+    /// Chat bubbles (Noema's sidebar).
+    public static let chat = MdStyle(size: 12.5, lineSpacing: 2, blockGap: 7, codeSize: 11.5, maxPictureHeight: 180)
+    /// The bar's floating bubbles; multiply by chatScale with `.scaled(k)`.
+    public static let card = MdStyle(size: 13, lineSpacing: 2, blockGap: 6, codeSize: 12, maxPictureHeight: 160)
+    /// The metis window's pages.
+    public static let page = MdStyle(size: 13.5, lineSpacing: 3, blockGap: 10, codeSize: 12.5, maxPictureHeight: 320)
+
+    public func scaled(_ k: CGFloat) -> MdStyle {
+        var s = self
+        s.size *= k; s.lineSpacing *= k; s.blockGap *= k; s.codeSize *= k; s.maxPictureHeight *= k
+        return s
+    }
+
+    public static let defaultCodeColors: [MdTokenKind: Color] = [
+        .keyword: mdDynamic(light: (0.61, 0.13, 0.58), dark: (0.99, 0.37, 0.64)),
+        .string: mdDynamic(light: (0.77, 0.10, 0.09), dark: (0.99, 0.42, 0.36)),
+        .comment: mdDynamic(light: (0.42, 0.47, 0.52), dark: (0.50, 0.55, 0.60)),
+        .number: mdDynamic(light: (0.11, 0.00, 0.81), dark: (0.82, 0.75, 0.41)),
+        .type: mdDynamic(light: (0.04, 0.37, 0.47), dark: (0.36, 0.85, 1.00)),
+    ]
+}
+
+/// A colour with a light and a dark value (r, g, b in 0…1).
+public func mdDynamic(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {
+    Color(nsColor: NSColor(name: nil) { a in
+        let c = a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        return NSColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+    })
+}
+
+/// The house-wide switch and picture setting, shared by every app through one defaults suite.
+public enum MdSettings {
+    nonisolated(unsafe) public static var defaults = UserDefaults(suiteName: "polycurio.shared") ?? .standard
+
+    public static var renderer: MdRenderer {
+        get { defaults.string(forKey: "mdRenderer").flatMap(MdRenderer.init(rawValue:)) ?? .native }
+        set { defaults.set(newValue.rawValue, forKey: "mdRenderer") }
+    }
+
+    /// Whether pictures from web addresses load (on by default).
+    public static var webPictures: Bool {
+        get { defaults.object(forKey: "mdWebPictures") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "mdWebPictures") }
+    }
+}
+
+private struct MdRendererKey: EnvironmentKey {
+    static var defaultValue: MdRenderer { MdSettings.renderer }
+}
+
+extension EnvironmentValues {
+    public var mdRenderer: MdRenderer {
+        get { self[MdRendererKey.self] }
+        set { self[MdRendererKey.self] = newValue }
+    }
+}
+
+// MARK: - Parse cache
+
+nonisolated(unsafe) var mdParseCount = 0
+nonisolated(unsafe) private var mdCache: [String: [MdBlock]] = [:]
+nonisolated(unsafe) private var mdCacheOrder: [String] = []
+private let mdCacheLock = NSLock()
+
+/// The blocks of a text, parsed once: the last 64 texts are kept (a chat redraws the same replies often).
+func mdBlocks(_ text: String) -> [MdBlock] {
+    mdCacheLock.lock(); defer { mdCacheLock.unlock() }
+    if let b = mdCache[text] { return b }
+    let b = parseMarkdown(text)
+    mdParseCount += 1
+    mdCache[text] = b
+    mdCacheOrder.append(text)
+    if mdCacheOrder.count > 64 { mdCache[mdCacheOrder.removeFirst()] = nil }
+    return b
+}
+
+// MARK: - The view
+
+public struct MarkdownView: View {
+    let text: String
+    let style: MdStyle
+    let pictureBase: URL?
+    let shade: ((Int) -> MdShade)?
+    @Environment(\.mdRenderer) private var renderer
+
+    public init(_ text: String, style: MdStyle = .chat, pictureBase: URL? = nil, shade: ((Int) -> MdShade)? = nil) {
+        self.text = text; self.style = style; self.pictureBase = pictureBase; self.shade = shade
+    }
+
+    public var body: some View {
+        MdNative(blocks: mdBlocks(text), ctx: MdContext(style: style, base: pictureBase, shade: shade))
+    }
+}

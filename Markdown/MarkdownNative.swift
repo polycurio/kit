@@ -1,0 +1,230 @@
+import AppKit
+import SwiftUI
+
+// The native renderer: SwiftUI blocks, inline marks through AttributedString(markdown:). Leaves are numbered in
+// reading order, as mdSpeech numbers them, so the bar can light the word being spoken.
+
+struct MdContext {
+    var style: MdStyle
+    var base: URL?
+    var shade: ((Int) -> MdShade)?
+    var depth = 0
+}
+
+public enum MdTone: Equatable, Sendable { case plain, said, now, ahead }
+
+public struct MdToneRun: Equatable, Sendable {
+    public var range: Range<Int>
+    public var tone: MdTone
+    public init(range: Range<Int>, tone: MdTone) { self.range = range; self.tone = tone }
+}
+
+/// How a stretch of `length` UTF-16 units starting at `offset` in its leaf is lit: runs in the stretch's own
+/// coordinates.
+public func mdToneRuns(offset: Int, length: Int, shade: MdShade) -> [MdToneRun] {
+    guard length > 0 else { return [] }
+    switch shade {
+    case .full: return [MdToneRun(range: 0..<length, tone: .plain)]
+    case .said: return [MdToneRun(range: 0..<length, tone: .said)]
+    case .ahead: return [MdToneRun(range: 0..<length, tone: .ahead)]
+    case .now(let r):
+        let a = min(max(r.location - offset, 0), length), b = min(max(r.location + r.length - offset, 0), length)
+        return [MdToneRun(range: 0..<a, tone: .said), MdToneRun(range: a..<b, tone: .now), MdToneRun(range: b..<length, tone: .ahead)]
+            .filter { !$0.range.isEmpty }
+    }
+}
+
+let mdSpeakingBlue = mdDynamic(light: (0.05, 0.40, 0.85), dark: (0.55, 0.75, 1.0))
+
+private func mdToneColor(_ t: MdTone) -> Color? {
+    switch t {
+    case .plain: return nil
+    case .said: return .primary
+    case .now: return mdSpeakingBlue
+    case .ahead: return Color.primary.opacity(0.38)
+    }
+}
+
+private let mdInlineOptions = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+
+/// One line of inline Markdown as a Text, lit by `shade`.
+func mdText(_ inline: MdInline, ctx: MdContext, shade: MdShade) -> Text {
+    var out = Text(verbatim: "")
+    var offset = 0
+    for span in inline.spans {
+        switch span {
+        case .text(let md):
+            var a = (try? AttributedString(markdown: md, options: mdInlineOptions)) ?? AttributedString(md)
+            for run in a.runs where run.inlinePresentationIntent?.contains(.code) == true {
+                a[run.range].font = .system(size: ctx.style.codeSize, design: .monospaced)
+                a[run.range].backgroundColor = ctx.style.codeBackground
+            }
+            let plain = String(a.characters)
+            let n = plain.utf16.count
+            for run in mdToneRuns(offset: offset, length: n, shade: shade) {
+                guard let color = mdToneColor(run.tone),
+                      let lo = plain.utf16.index(plain.utf16.startIndex, offsetBy: run.range.lowerBound, limitedBy: plain.utf16.endIndex),
+                      let hi = plain.utf16.index(plain.utf16.startIndex, offsetBy: run.range.upperBound, limitedBy: plain.utf16.endIndex) else { continue }
+                let i0 = a.characters.index(a.startIndex, offsetBy: plain.distance(from: plain.startIndex, to: lo))
+                let i1 = a.characters.index(a.startIndex, offsetBy: plain.distance(from: plain.startIndex, to: hi))
+                a[i0..<i1].foregroundColor = color
+            }
+            out = out + Text(a)
+            offset += n
+        case .math(let tex):
+            out = out + mdInlineMath(tex, ctx: ctx)
+            offset += mdPlain(MdInline(spans: [.math(tex)], source: "")).utf16.count
+        }
+    }
+    return out
+}
+
+struct MdNative: View {
+    let blocks: [MdBlock]
+    let ctx: MdContext
+
+    var body: some View {
+        MdBlocks(blocks: blocks, first: 0, ctx: ctx)
+            .font(.system(size: ctx.style.size))
+            .lineSpacing(ctx.style.lineSpacing)
+            .tint(ctx.style.link)
+            .textSelection(.enabled)
+    }
+}
+
+struct MdBlocks: View {
+    let blocks: [MdBlock]
+    let first: Int      // the leaf number of the first block
+    let ctx: MdContext
+
+    var body: some View {
+        let starts = blocks.reduce(into: [first]) { $0.append($0.last! + mdLeafCount($1)) }
+        VStack(alignment: .leading, spacing: ctx.style.blockGap) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { i, b in
+                MdBlockView(block: b, leaf: starts[i], ctx: ctx)
+            }
+        }
+    }
+}
+
+struct MdBlockView: View {
+    let block: MdBlock
+    let leaf: Int
+    let ctx: MdContext
+
+    private var shade: MdShade { ctx.shade?(leaf) ?? .full }
+    private var s: MdStyle { ctx.style }
+
+    var body: some View {
+        switch block {
+        case .heading(let level, let inline):
+            mdText(inline, ctx: ctx, shade: shade)
+                .font(.system(size: s.size * s.headingScale[min(max(level, 1), 6) - 1], weight: .semibold))
+                .padding(.top, level <= 2 ? s.blockGap * 0.4 : 0)
+                .fixedSize(horizontal: false, vertical: true)
+        case .paragraph(let inline):
+            mdText(inline, ctx: ctx, shade: shade).fixedSize(horizontal: false, vertical: true)
+        case .list(let ordered, let start, let items):
+            MdList(ordered: ordered, start: start, items: items, leaf: leaf, ctx: ctx)
+        case .quote(let inner):
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous).fill(s.quoteBar).frame(width: 3)
+                MdBlocks(blocks: inner, first: leaf, ctx: ctx).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        case .code(let lang, let text):
+            MdCodeBlock(lang: lang, text: text, style: s)
+        case .math(let tex):
+            MdMathBlock(tex: tex, style: s)
+        case .table(let header, let align, let rows):
+            MdTable(header: header, align: align, rows: rows, ctx: ctx)
+        case .rule:
+            Rectangle().fill(s.tableLine).frame(height: 1).padding(.vertical, s.blockGap * 0.3)
+        case .image(let alt, let src):
+            MdPicture(alt: alt, src: src, ctx: ctx)
+        }
+    }
+}
+
+struct MdList: View {
+    let ordered: Bool
+    let start: Int
+    let items: [MdItem]
+    let leaf: Int
+    let ctx: MdContext
+
+    var body: some View {
+        let starts = items.reduce(into: [leaf]) { acc, it in acc.append(acc.last! + it.blocks.reduce(0) { $0 + mdLeafCount($1) }) }
+        let digits = String(start + items.count - 1).count
+        var inner = ctx
+        inner.depth += 1
+        return VStack(alignment: .leading, spacing: ctx.style.blockGap * 0.5) {
+            ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    marker(i, item, digits: digits)
+                    MdBlocks(blocks: item.blocks, first: starts[i], ctx: inner)
+                }
+            }
+        }
+        .padding(.leading, ctx.depth == 0 ? 2 : 0)
+    }
+
+    @ViewBuilder private func marker(_ i: Int, _ item: MdItem, digits: Int) -> some View {
+        let s = ctx.style
+        if let done = item.task {
+            Image(systemName: done ? "checkmark.square.fill" : "square")
+                .font(.system(size: s.size * 0.95))
+                .foregroundStyle(done ? Color.accentColor : Color.secondary)
+                .frame(width: s.size * 1.1)
+        } else if ordered {
+            Text(verbatim: "\(start + i).").monospacedDigit().foregroundStyle(.secondary)
+                .frame(minWidth: s.size * 0.62 * CGFloat(digits + 1), alignment: .trailing)
+        } else {
+            Text(verbatim: ["•", "◦", "▪"][ctx.depth % 3]).foregroundStyle(.secondary).frame(width: s.size * 0.7)
+        }
+    }
+}
+
+struct MdTable: View {
+    let header: [MdInline]
+    let align: [MdAlign]
+    let rows: [[MdInline]]
+    let ctx: MdContext
+
+    private func alignment(_ c: Int) -> HorizontalAlignment {
+        switch c < align.count ? align[c] : .none {
+        case .center: return .center
+        case .right: return .trailing
+        default: return .leading
+        }
+    }
+
+    var body: some View {
+        let s = ctx.style
+        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+                GridRow {
+                    ForEach(Array(header.enumerated()), id: \.offset) { c, h in
+                        cell(h, c).fontWeight(.semibold).gridColumnAlignment(alignment(c))
+                    }
+                }
+                .background(s.codeBackground.opacity(0.6))
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    Rectangle().fill(s.tableLine).frame(height: 1).gridCellUnsizedAxes(.horizontal)
+                    GridRow {
+                        ForEach(Array(row.enumerated()), id: \.offset) { c, v in cell(v, c) }
+                    }
+                }
+            }
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(s.tableLine))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func cell(_ v: MdInline, _ c: Int) -> some View {
+        mdText(v, ctx: ctx, shade: .full)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment(c), vertical: .center))
+            .padding(.horizontal, ctx.style.size * 0.7)
+            .padding(.vertical, ctx.style.size * 0.35)
+    }
+}

@@ -197,12 +197,14 @@ private func mdParseBlocks(_ lines: [String]) -> [MdBlock] {
             flush()
             let ind = mdIndent(raw)
             var body: [String] = []
+            var closed = false
             i += 1
             while i < lines.count {
-                if mdIsFenceClose(mdTrim(lines[i]), f) { i += 1; break }
+                if mdIsFenceClose(mdTrim(lines[i]), f) { i += 1; closed = true; break }
                 body.append(mdDropIndent(lines[i], ind))
                 i += 1
             }
+            if !closed { while body.last.map({ mdTrim($0).isEmpty }) == true { body.removeLast() } }
             out.append(.code(lang: f.lang, text: body.joined(separator: "\n")))
             continue
         }

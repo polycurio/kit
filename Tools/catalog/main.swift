@@ -77,12 +77,35 @@ struct Glass: View {
     }
 }
 
+/// Every Markdown fixture (Tests/markdown) as metis's replies are drawn, one column per fixture.
+let mdFixtureNames = ["basics", "lists", "code", "tables", "math", "pictures", "quotes", "edge"]
+func mdFixture(_ name: String) -> String { (try? String(contentsOfFile: "Tests/markdown/\(name).md", encoding: .utf8)) ?? "" }
+
+struct MarkdownPage: View {
+    let names: [String]
+    var renderer: MdRenderer = .native
+    var body: some View {
+        HStack(alignment: .top, spacing: 24) {
+            ForEach(names, id: \.self) { n in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(n).note()
+                    MarkdownView(mdFixture(n), style: .chat).frame(width: 320, alignment: .leading)
+                }
+            }
+        }
+        .environment(\.mdRenderer, renderer)
+        .padding(20)
+    }
+}
+
 @main struct Catalog {
     @MainActor static func main() {
         NSApplication.shared.setActivationPolicy(.prohibited)
         let dir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "build/catalog"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let pages: [(String, AnyView)] = [("status-rows", AnyView(StatusRows())), ("controls", AnyView(Controls())), ("glass", AnyView(Glass()))]
+        let pages: [(String, AnyView)] = [("status-rows", AnyView(StatusRows())), ("controls", AnyView(Controls())), ("glass", AnyView(Glass())),
+                                         ("markdown-native-1", AnyView(MarkdownPage(names: Array(mdFixtureNames.prefix(4))))),
+                                         ("markdown-native-2", AnyView(MarkdownPage(names: Array(mdFixtureNames.suffix(4)))))]
         for (name, view) in pages {
             for dark in [false, true] { write(view, dark: dark, "\(dir)/\(name)-\(dark ? "dark" : "light").png") }
         }

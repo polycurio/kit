@@ -61,6 +61,7 @@ let markdownTests: [TestCase] = [
         expectEqual(parseMarkdown("```swift\nlet x = 1\n  y\n```"), [.code(lang: "swift", text: "let x = 1\n  y")])
         expectEqual(parseMarkdown("~~~\n# not a heading\n~~~"), [.code(lang: nil, text: "# not a heading")])
         expectEqual(parseMarkdown("```\nopen\nfence"), [.code(lang: nil, text: "open\nfence")])
+        expectEqual(parseMarkdown("```\nopen\n\n"), [.code(lang: nil, text: "open")])
     },
     test("should read display maths when it is fenced by $$ or \\[ \\]") {
         expectEqual(parseMarkdown("$$\nx^2\n$$"), [.math("x^2")])
@@ -180,5 +181,49 @@ let markdownTests: [TestCase] = [
     test("should number leaves the same way for speech and drawing when lists and quotes nest") {
         let b = parseMarkdown(fixture("lists") + "\n\n" + fixture("quotes"))
         expectEqual(b.map(mdLeafCount).reduce(0, +), mdSpeech(b).starts.count)
+    },
+    test("should default to native when nothing is stored") {
+        let keep = MdSettings.defaults
+        let d = UserDefaults(suiteName: "kit.tests.md")!
+        d.removePersistentDomain(forName: "kit.tests.md")
+        MdSettings.defaults = d
+        defer { MdSettings.defaults = keep; d.removePersistentDomain(forName: "kit.tests.md") }
+        expectEqual(MdSettings.renderer, .native)
+        expectEqual(MdSettings.webPictures, true)
+    },
+    test("should store the renderer in the shared suite when it is changed") {
+        let keep = MdSettings.defaults
+        let d = UserDefaults(suiteName: "kit.tests.md")!
+        MdSettings.defaults = d
+        defer { MdSettings.defaults = keep; d.removePersistentDomain(forName: "kit.tests.md") }
+        MdSettings.renderer = .web
+        expectEqual(d.string(forKey: "mdRenderer"), "web")
+        expectEqual(MdSettings.renderer, .web)
+        MdSettings.webPictures = false
+        expectEqual(d.object(forKey: "mdWebPictures") as? Bool, false)
+    },
+    test("should parse a text once when it is drawn twice") {
+        let text = "cache me \(UUID().uuidString)"
+        let before = mdParseCount
+        _ = mdBlocks(text); _ = mdBlocks(text)
+        expectEqual(mdParseCount - before, 1)
+    },
+    test("should multiply every size when a style is scaled") {
+        let s = MdStyle.card.scaled(1.5)
+        expectEqual(s.size, MdStyle.card.size * 1.5)
+        expectEqual(s.codeSize, MdStyle.card.codeSize * 1.5)
+        expectEqual(s.blockGap, MdStyle.card.blockGap * 1.5)
+        expectEqual(s.lineSpacing, MdStyle.card.lineSpacing * 1.5)
+        expectEqual(s.maxPictureHeight, MdStyle.card.maxPictureHeight * 1.5)
+        expectEqual(s.headingScale, MdStyle.card.headingScale)
+    },
+    test("should light said words, the spoken word and the rest when a leaf is being spoken") {
+        expectEqual(mdToneRuns(offset: 0, length: 10, shade: .full), [MdToneRun(range: 0..<10, tone: .plain)])
+        expectEqual(mdToneRuns(offset: 0, length: 10, shade: .ahead), [MdToneRun(range: 0..<10, tone: .ahead)])
+        expectEqual(mdToneRuns(offset: 0, length: 10, shade: .now(NSRange(location: 3, length: 2))),
+                    [MdToneRun(range: 0..<3, tone: .said), MdToneRun(range: 3..<5, tone: .now), MdToneRun(range: 5..<10, tone: .ahead)])
+        // A span that starts at offset 4 sees the word from its own start.
+        expectEqual(mdToneRuns(offset: 4, length: 6, shade: .now(NSRange(location: 3, length: 2))),
+                    [MdToneRun(range: 0..<1, tone: .now), MdToneRun(range: 1..<6, tone: .ahead)])
     },
 ]
