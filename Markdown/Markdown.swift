@@ -463,8 +463,10 @@ public func mdSettledSpeech(_ text: String, speech: MdSpeech? = nil) -> String {
     let now = Array((speech ?? mdSpeech(parseMarkdown(text))).text.utf16)
     let tail = text[(text.range(of: "\n\n", options: .backwards)?.upperBound ?? text.startIndex)...]
     var keep = now.count
+    // A closing mark right after a space closes nothing ("**Note. **"), so it goes straight after the last word.
+    let ended = String(text[..<(text.lastIndex { !$0.isWhitespace }.map(text.index(after:)) ?? text.startIndex)])
     for (close, opener) in mdClosers where tail.contains(opener) {
-        let other = Array(mdSpeech(parseMarkdown(text + close)).text.utf16)
+        let other = Array(mdSpeech(parseMarkdown(ended + close)).text.utf16)
         var n = 0
         while n < min(keep, other.count), now[n] == other[n] { n += 1 }
         keep = n
