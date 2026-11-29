@@ -186,6 +186,7 @@ let markdownTests: [TestCase] = [
         expectEqual(mdSettledSpeech("**Note. This").count, 0)
         expectEqual(mdSettledSpeech("**Note. ").count, 0)
         expectEqual(mdSettledSpeech("See [the docs. ").count, 4)
+        expectEqual(mdSettledSpeech("See [the docs. Here]").count, 4)
         expectEqual(mdSettledSpeech("See [the docs](https://exa").count, 4) // "See "
         expectEqual(mdSettledSpeech("Run `make te").count, 4)             // "Run "
         expectEqual(mdSettledSpeech("Area is $x^2").count, 8)            // "Area is "

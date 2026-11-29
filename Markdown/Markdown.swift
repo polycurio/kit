@@ -452,7 +452,7 @@ public func mdSpeech(_ blocks: [MdBlock]) -> MdSpeech {
 }
 
 private let mdClosers: [(close: String, opener: Character)] = [
-    ("**", "*"), ("*", "*"), ("__", "_"), ("_", "_"), ("`", "`"), ("~~", "~"), ("$", "$"), (")", "("), ("](x)", "["), ("\\)", "\\"),
+    ("**", "*"), ("*", "*"), ("__", "_"), ("_", "_"), ("`", "`"), ("~~", "~"), ("$", "$"), (")", "("), ("](x)", "["), ("(x)", "["), ("\\)", "\\"),
 ]
 
 /// The part of a still-arriving reply's speech that later text cannot change. A mark opened in the last paragraph
