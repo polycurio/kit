@@ -450,3 +450,25 @@ public func mdSpeech(_ blocks: [MdBlock]) -> MdSpeech {
     }
     return MdSpeech(text: text, starts: starts, lengths: lengths)
 }
+
+private let mdClosers: [(close: String, opener: Character)] = [
+    ("**", "*"), ("*", "*"), ("__", "_"), ("_", "_"), ("`", "`"), ("~~", "~"), ("$", "$"), (")", "("), ("](x)", "["), ("\\)", "\\"),
+]
+
+/// The part of a still-arriving reply's speech that later text cannot change. A mark opened in the last paragraph
+/// and not yet closed ("**Note. This") reads as its literal characters now and loses them once closed, which would
+/// shift every word after it; so speech stops just before it. Found by closing each open-able mark and keeping what
+/// reads the same either way. `speech`: the text's speech when the caller already has it.
+public func mdSettledSpeech(_ text: String, speech: MdSpeech? = nil) -> String {
+    let now = Array((speech ?? mdSpeech(parseMarkdown(text))).text.utf16)
+    let tail = text[(text.range(of: "\n\n", options: .backwards)?.upperBound ?? text.startIndex)...]
+    var keep = now.count
+    for (close, opener) in mdClosers where tail.contains(opener) {
+        let other = Array(mdSpeech(parseMarkdown(text + close)).text.utf16)
+        var n = 0
+        while n < min(keep, other.count), now[n] == other[n] { n += 1 }
+        keep = n
+    }
+    if keep > 0, keep < now.count, UTF16.isLeadSurrogate(now[keep - 1]) { keep -= 1 }
+    return String(decoding: now[..<keep], as: UTF16.self)
+}

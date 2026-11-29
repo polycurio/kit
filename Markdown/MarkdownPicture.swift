@@ -16,6 +16,7 @@ public func mdPictureSource(_ src: String, base: URL?) -> MdPictureSource {
         return .web(u)
     }
     let url: URL
+    let src = src.hasPrefix("file://") ? src : (src.removingPercentEncoding ?? src) // "my%20pic.png" is "my pic.png"
     if src.hasPrefix("file://"), let u = URL(string: src) { url = u }
     else if src.hasPrefix("~/") { url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(String(src.dropFirst(2))) }
     else if src.hasPrefix("/") { url = URL(fileURLWithPath: src) }
@@ -61,14 +62,18 @@ func mdLoadPicture(_ source: MdPictureSource) async -> NSImage? {
 
 /// Pictures he hid, by their `src`, kept with the house-wide settings.
 public enum MdHidden {
+    /// One key however the path is written ("caf%C3%A9.png" or "café.png"), so both renderers agree.
+    static func key(_ src: String) -> String { src.removingPercentEncoding ?? src }
+
     public static func isHidden(_ src: String) -> Bool {
-        (MdSettings.defaults.stringArray(forKey: "mdHiddenPictures") ?? []).contains(src)
+        (MdSettings.defaults.stringArray(forKey: "mdHiddenPictures") ?? []).contains(key(src))
     }
 
     public static func set(_ src: String, hidden: Bool) {
         var all = MdSettings.defaults.stringArray(forKey: "mdHiddenPictures") ?? []
-        all.removeAll { $0 == src }
-        if hidden { all.append(src) }
+        let k = key(src)
+        all.removeAll { key($0) == k }
+        if hidden { all.append(k) }
         MdSettings.defaults.set(Array(all.suffix(500)), forKey: "mdHiddenPictures")
     }
 }

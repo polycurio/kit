@@ -94,19 +94,28 @@
     }
   });
 
-  // Pictures: from the Mac through metis-file://, from the web unless turned off; hidden ones fold to a chip.
-  function pictureURL(src) {
-    if (/^https?:\/\//.test(src)) return input.webPictures ? src : null;
+  // markdown-it refuses file: addresses; pictures on the Mac are allowed (javascript:, vbscript: and data: stay out,
+  // but for data: pictures).
+  md.validateLink = function (url) {
+    var u = url.trim().toLowerCase();
+    return /^(vbscript|javascript|data):/.test(u) ? /^data:image\/(gif|png|jpeg|webp);/.test(u) : true;
+  };
+  var decode = function (s) { try { return decodeURI(s); } catch (e) { return s; } };
+
+  // Pictures: from the Mac through metis-file://, from the web unless turned off; hidden ones fold to a chip. `src` is
+  // decoded (markdown-it hands it %-encoded), so it is encoded once and matches the native renderer's hidden keys.
+  function pictureURL(src, raw) {
+    if (/^https?:\/\//.test(src)) return input.webPictures ? raw : null;
     var path = src;
-    if (src.indexOf('file://') === 0) path = decodeURI(src.slice(7));
+    if (src.indexOf('file://') === 0) path = src.slice(7);
     else if (src.indexOf('~/') === 0) path = input.home + src.slice(1);
     else if (src[0] !== '/') { if (!input.base) return null; path = input.base + '/' + src; }
     return 'metis-file://' + encodeURI(path);
   }
   md.renderer.rules.image = function (tokens, i) {
-    var t = tokens[i], src = t.attrGet('src') || '', alt = t.content || '';
-    var url = pictureURL(src);
-    if (!url) return '<a href="' + esc(src) + '">' + esc(alt || src) + '</a>';
+    var t = tokens[i], raw = t.attrGet('src') || '', src = decode(raw), alt = t.content || '';
+    var url = pictureURL(src, raw);
+    if (!url) return '<a href="' + esc(raw) + '">' + esc(alt || src) + '</a>';
     if ((input.hidden || []).indexOf(src) >= 0)
       return '<span class="chip">Picture hidden<a data-src="' + esc(src) + '" onclick="mdShow(this)">Show</a></span>';
     return '<span class="pic"><a href="' + esc(url) + '"><img src="' + esc(url) + '" alt="' + esc(alt) + '" onload="mdHeight()" onerror="mdBroken(this)"></a>' +

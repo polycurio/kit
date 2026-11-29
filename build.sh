@@ -15,6 +15,7 @@ case "${1:-test}" in
     zsh Tests/leaks.zsh
     scripts/leaks         # nothing private in shared TypeScript (org/0008)
     (cd ts && bun test)   # shared TypeScript (org/0008); the Swift build above never reads ts/
+    bun test ./Tests/markdown-web.test.ts   # the web renderer's script, with the vendored libraries
     ;;
   catalog)
     swiftc -swift-version 5 -target arm64-apple-macos14.0 -parse-as-library -o build/catalog-tool UI/*.swift Markdown/*.swift(N) Markdown/SwiftMath/*.swift(N) Core/{KeyCombo,Numbers}.swift Tools/catalog/main.swift

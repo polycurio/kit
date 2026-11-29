@@ -181,6 +181,19 @@ let markdownTests: [TestCase] = [
         expectEqual(m.text, "Here:\nDone")
         expectEqual(m.starts, [0, nil, nil, 6])
     },
+    test("should hold back speech from an unclosed mark when a reply is still streaming in") {
+        expectEqual(mdSettledSpeech("Note. **This is").count, 6)        // "Note. "
+        expectEqual(mdSettledSpeech("**Note. This").count, 0)
+        expectEqual(mdSettledSpeech("See [the docs](https://exa").count, 4) // "See "
+        expectEqual(mdSettledSpeech("Run `make te").count, 4)             // "Run "
+        expectEqual(mdSettledSpeech("Area is $x^2").count, 8)            // "Area is "
+    },
+    test("should settle all of a streaming reply's speech when no mark is open") {
+        for s in ["Plain. Text", "5 * 3 is 15. Next", "my_var is set. Then", "It costs $5. And $10", "**Bold** done. More"] {
+            expectEqual(mdSettledSpeech(s), mdSpeech(parseMarkdown(s)).text, s)
+        }
+        expectEqual(mdSettledSpeech("One.\n\n**Two"), "One.\n")
+    },
     test("should number leaves the same way for speech and drawing when lists and quotes nest") {
         let b = parseMarkdown(fixture("lists") + "\n\n" + fixture("quotes"))
         expectEqual(b.map(mdLeafCount).reduce(0, +), mdSpeech(b).starts.count)
@@ -307,6 +320,25 @@ let markdownTests: [TestCase] = [
         expectEqual(MdHidden.isHidden("a.png"), true)
         MdHidden.set("a.png", hidden: false)
         expectEqual(MdHidden.isHidden("a.png"), false)
+    },
+    test("should treat a hidden picture's path the same when it is written with %-escapes") {
+        let keep = MdSettings.defaults
+        let d = UserDefaults(suiteName: "kit.tests.md")!
+        MdSettings.defaults = d
+        defer { MdSettings.defaults = keep; d.removePersistentDomain(forName: "kit.tests.md") }
+        MdHidden.set("/a/caf%C3%A9.png", hidden: true)
+        expectEqual(MdHidden.isHidden("/a/café.png"), true)
+        MdHidden.set("/a/café.png", hidden: false)
+        expectEqual(MdHidden.isHidden("/a/caf%C3%A9.png"), false)
+    },
+    test("should find a picture on the Mac when its path is written with %-escapes") {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("md-\(UUID().uuidString)").standardizedFileURL
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = dir.appendingPathComponent("my café.png")
+        try? FileManager.default.moveItem(at: mdTempPNG(width: 4, height: 4), to: f)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        expectEqual(mdPictureSource(dir.path + "/my%20caf%C3%A9.png", base: nil), .file(f))
+        expectEqual(mdPictureSource("my%20caf%C3%A9.png", base: dir), .file(f))
     },
     test("should draw an image when the TeX is valid") {
         let img = mdMathImage("x^2 + \\frac{a}{b}", size: 14, color: .black, display: false)
