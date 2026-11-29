@@ -226,4 +226,31 @@ let markdownTests: [TestCase] = [
         expectEqual(mdToneRuns(offset: 4, length: 6, shade: .now(NSRange(location: 3, length: 2))),
                     [MdToneRun(range: 0..<1, tone: .now), MdToneRun(range: 1..<6, tone: .ahead)])
     },
+    test("should mark keywords strings comments and numbers when highlighting swift") {
+        let t = mdHighlight("let x = \"a\" // c\nreturn 42", lang: "swift").filter { $0.kind != .plain }
+        expectEqual(t, [MdToken(kind: .keyword, text: "let"), MdToken(kind: .string, text: "\"a\""),
+                        MdToken(kind: .comment, text: "// c"), MdToken(kind: .keyword, text: "return"), MdToken(kind: .number, text: "42")])
+        expectEqual(mdHighlight("let v: Int = 1", lang: "swift").first { $0.kind == .type }?.text, "Int")
+    },
+    test("should keep a string with an escaped quote whole") {
+        let t = mdHighlight("print(\"a \\\"b\\\" c\")", lang: "py")
+        expectEqual(t.filter { $0.kind == .string }.map(\.text), ["\"a \\\"b\\\" c\""])
+    },
+    test("should treat # as a comment when the language is python or shell") {
+        expectEqual(mdHighlight("x = 1 # note", lang: "python").last, MdToken(kind: .comment, text: "# note"))
+        expectEqual(mdHighlight("echo hi # say", lang: "bash").last, MdToken(kind: .comment, text: "# say"))
+        expectEqual(mdHighlight("SELECT 1 -- one", lang: "sql").last, MdToken(kind: .comment, text: "-- one"))
+        expectEqual(mdHighlight("/* a */ const b = `t`", lang: "ts").map(\.kind).filter { $0 != .plain }, [.comment, .keyword, .string])
+    },
+    test("should return the code as one plain token when the language is unknown") {
+        expectEqual(mdHighlight("let x = 1", lang: "cobol"), [MdToken(kind: .plain, text: "let x = 1")])
+        expectEqual(mdHighlight("let x = 1", lang: nil), [MdToken(kind: .plain, text: "let x = 1")])
+    },
+    test("should give back exactly the input when the tokens are joined") {
+        for b in parseMarkdown(fixture("code")) {
+            guard case .code(let lang, let text) = b else { continue }
+            expectEqual(mdHighlight(text, lang: lang).map(\.text).joined(), text, lang ?? "none")
+        }
+        expectEqual(mdHighlight("\"unclosed", lang: "js").map(\.text).joined(), "\"unclosed")
+    },
 ]
