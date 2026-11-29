@@ -4,7 +4,7 @@ import SwiftUI
 // The kit's components, drawn into PNGs in light and dark without opening a window (like a Storybook page): look at a
 // change here before it reaches the apps.   ./build.sh catalog  →  build/catalog/<page>-<light|dark>.png
 
-@MainActor func write(_ view: some View, dark: Bool, _ out: String) {
+@MainActor func write(_ view: some View, dark: Bool, _ out: String, wait: Double = 0.4) {
     let h = NSHostingView(rootView: view.padding(.vertical, 8).background(Color(nsColor: .windowBackgroundColor)))
     let size = h.fittingSize
     // In a real window far off every screen, captured as macOS composites it: controls and glass both show.
@@ -13,7 +13,7 @@ import SwiftUI
     w.backgroundColor = .windowBackgroundColor
     w.contentView = h
     w.orderFrontRegardless()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    RunLoop.main.run(until: Date().addingTimeInterval(wait))
     Snapshot.write(w, to: out)
     w.orderOut(nil)
 }
@@ -98,6 +98,27 @@ struct MarkdownPage: View {
     }
 }
 
+/// Each fixture drawn natively and in the web renderer, side by side: every visible difference is a gap the native
+/// renderer still has to close (listed in the README under "Native vs web").
+struct MarkdownCompare: View {
+    let names: [String]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            ForEach(names, id: \.self) { n in
+                HStack(alignment: .top, spacing: 32) {
+                    ForEach([MdRenderer.native, .web], id: \.self) { r in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("\(n) · \(r.rawValue)").note()
+                            MarkdownView(mdFixture(n), style: .chat).frame(width: 320, alignment: .leading).environment(\.mdRenderer, r)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(20)
+    }
+}
+
 /// A picture drawn now, shown as a reply would show it, plus one he hid.
 struct MarkdownPictures: View {
     let file: String = {
@@ -130,6 +151,10 @@ struct MarkdownPictures: View {
                                          ("markdown-pictures", AnyView(MarkdownPictures()))]
         for (name, view) in pages {
             for dark in [false, true] { write(view, dark: dark, "\(dir)/\(name)-\(dark ? "dark" : "light").png") }
+        }
+        let compare = stride(from: 0, to: mdFixtureNames.count, by: 2).map { Array(mdFixtureNames[$0..<min($0 + 2, mdFixtureNames.count)]) }
+        for (i, names) in compare.enumerated() {
+            for dark in [false, true] { write(MarkdownCompare(names: names), dark: dark, "\(dir)/markdown-compare-\(i + 1)-\(dark ? "dark" : "light").png", wait: 2.5) }
         }
         // Maths at 1x, as his external display shows it (thin strokes are where 1x breaks first).
         let r = ImageRenderer(content: MarkdownView(mdFixture("math"), style: .chat).frame(width: 320, alignment: .leading).padding(12)

@@ -125,30 +125,32 @@ struct MdCodeBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Text(verbatim: lang ?? "").font(.system(size: style.codeSize * 0.85)).foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                    copied = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
-                } label: {
-                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: style.codeSize * 0.85))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .opacity(hovering || copied ? 1 : 0)
+            if let lang {
+                Text(verbatim: lang).font(.system(size: style.codeSize * 0.85)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 10).padding(.top, 6)
             }
-            .padding(.horizontal, 10).padding(.top, 6)
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(mdHighlighted(text, lang: lang, style: style))
                     .font(.system(size: style.codeSize, design: .monospaced))
                     .lineSpacing(2)
                     .fixedSize()
-                    .padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 10)
+                    .padding(.horizontal, 10).padding(.top, lang == nil ? 10 : 2).padding(.bottom, 10)
             }
+        }
+        .overlay(alignment: .topTrailing) {
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                copied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+            } label: {
+                Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: style.codeSize * 0.85))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 10).padding(.top, 6)
+            .opacity(hovering || copied ? 1 : 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(style.codeBackground))

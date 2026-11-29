@@ -322,6 +322,31 @@ let markdownTests: [TestCase] = [
         }
         expect(b.size.height > a.size.height, "display \(b.size.height) vs inline \(a.size.height)")
     },
+    test("should write every style value as a CSS variable when making the stylesheet") {
+        let css = mdCSS(.chat, dark: false)
+        for v in ["--md-size:12.5px", "--md-line-spacing:2px", "--md-block-gap:7px", "--md-code-size:11.5px", "--md-max-picture:180px",
+                  "--md-h1:1.45", "--md-h6:1", "--md-code-bg:", "--md-quote-bar:", "--md-table-line:", "--md-link:", "--md-text:",
+                  "--md-tok-keyword:", "--md-tok-string:", "--md-tok-comment:", "--md-tok-number:", "--md-tok-type:"] {
+            expect(css.contains(v), "missing \(v) in \(css)")
+        }
+    },
+    test("should use the dark colours when the appearance is dark") {
+        expect(mdCSS(.chat, dark: false).contains("--md-tok-keyword:rgba(156, 33, 148, 1.000)"), mdCSS(.chat, dark: false))
+        expect(mdCSS(.chat, dark: true).contains("--md-tok-keyword:rgba(252, 94, 163, 1.000)"), mdCSS(.chat, dark: true))
+        expect(mdStyleSheet(.chat).contains("@media (prefers-color-scheme: dark)"))
+    },
+    test("should map a metis-file address to its file when it is an image") {
+        let f = mdTempPNG(width: 4, height: 4)
+        var c = URLComponents(); c.scheme = "metis-file"; c.path = f.path
+        expectEqual(mdFileURL(c.url!), f)
+    },
+    test("should refuse a metis-file address when the file is not an image") {
+        let f = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("md-\(UUID().uuidString).txt")
+        try? "x".write(to: f, atomically: true, encoding: .utf8)
+        var c = URLComponents(); c.scheme = "metis-file"; c.path = f.path
+        expect(mdFileURL(c.url!) == nil)
+        expect(mdFileURL(URL(string: "https://example.com/a.png")!) == nil)
+    },
 ]
 
 /// A plain PNG of the given size in the temporary folder.

@@ -101,3 +101,21 @@ The release key is `~/.config/polycurio/update-signing-key` (or `POLYCURIO_UPDAT
 ```zsh
 ./build.sh test
 ```
+
+## Markdown (`Markdown/`, opt in with `$KIT_MD`)
+
+metis's words in every app: one reader (`parseMarkdown`), one view (`MarkdownView(text, style:)`), drawn natively
+by default or in a web view (markdown-it, KaTeX, Prism) when the house-wide switch (`MdSettings.renderer`, suite
+`polycurio.shared`) says web. Both take their sizes and colours from `MdStyle` (`.chat`, `.card`, `.page`). Maths
+natively through vendored SwiftMath (see `Markdown/VENDORED.md`). An app adds `$KIT_MD` to its build; `bundle()`
+then ships `Markdown/Resources`. `./build.sh catalog` draws every fixture in `Tests/markdown` both ways
+(`markdown-compare-*.png`).
+
+### Native vs web (gaps the native renderer still has)
+
+Close each by making the compare pictures match; remove the line when they do.
+
+- Table columns split the width evenly; the web sizes columns to their content.
+- A picture inside a sentence shows as plain text (its alt); the web shows a link.
+- List bullets and their gaps are a little smaller than the web's.
+- Web display maths has more space above and below.

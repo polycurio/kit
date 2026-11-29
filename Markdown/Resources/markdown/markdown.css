@@ -1,0 +1,58 @@
+/* metis's replies in the web renderer. Every size and colour is a variable from MdStyle (mdCSS in MarkdownWeb.swift),
+   so the native and web renderers change together. */
+html, body { margin: 0; padding: 0; background: transparent; }
+body {
+  font: var(--md-size)/calc(1.22em + var(--md-line-spacing)) -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--md-text); -webkit-font-smoothing: antialiased; overflow: hidden; word-wrap: break-word;
+  -webkit-user-select: text;
+}
+#c > :first-child { margin-top: 0; }
+#c > :last-child { margin-bottom: 0; }
+p, ul, ol, blockquote, pre, table, .math-display, hr, h1, h2, h3, h4, h5, h6 { margin: 0 0 var(--md-block-gap); }
+h1, h2, h3, h4, h5, h6 { font-weight: 600; line-height: 1.25; }
+h1 { font-size: calc(var(--md-h1) * 1em); margin-top: calc(var(--md-block-gap) * 0.4); }
+h2 { font-size: calc(var(--md-h2) * 1em); margin-top: calc(var(--md-block-gap) * 0.4); }
+h3 { font-size: calc(var(--md-h3) * 1em); }
+h4 { font-size: calc(var(--md-h4) * 1em); }
+h5 { font-size: calc(var(--md-h5) * 1em); }
+h6 { font-size: calc(var(--md-h6) * 1em); }
+a { color: var(--md-link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+ul, ol { padding-left: 1.4em; }
+li { margin: 0 0 calc(var(--md-block-gap) * 0.5); }
+li > p { margin-bottom: calc(var(--md-block-gap) * 0.5); }
+li > ul, li > ol { margin: calc(var(--md-block-gap) * 0.5) 0 0; }
+li::marker { color: var(--md-text-2); }
+li.task { list-style: none; margin-left: -1.4em; }
+li.task .box { display: inline-block; width: 0.8em; height: 0.8em; margin: 0 0.5em 0 0.05em; vertical-align: -0.08em;
+  border: 1.3px solid var(--md-text-2); border-radius: 3px; box-sizing: border-box; }
+li.task .box.done { background: var(--md-link); border-color: var(--md-link); position: relative; }
+li.task .box.done::after { content: ""; position: absolute; left: 0.24em; top: 0.06em; width: 0.2em; height: 0.42em;
+  border: solid white; border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); }
+blockquote { margin-left: 0; padding-left: 10px; border-left: 3px solid var(--md-quote-bar); color: var(--md-text-2); }
+hr { border: 0; height: 1px; background: var(--md-table-line); }
+code { font: var(--md-code-size) ui-monospace, "SF Mono", Menlo, monospace; background: var(--md-code-bg); border-radius: 4px; padding: 0.05em 0.3em; }
+pre.code { position: relative; background: var(--md-code-bg); border-radius: 8px; padding: 6px 10px 10px; overflow-x: auto; }
+pre.code code { background: none; padding: 0; line-height: 1.45; white-space: pre; display: block; }
+pre.code .lang { font-size: calc(var(--md-code-size) * 0.85); color: var(--md-text-2); margin-bottom: 2px; font-family: -apple-system, sans-serif; }
+pre.code .copy { position: absolute; top: 5px; right: 8px; font: calc(var(--md-code-size) * 0.85) -apple-system, sans-serif; color: var(--md-text-2);
+  background: none; border: 0; cursor: pointer; opacity: 0; }
+pre.code:hover .copy { opacity: 1; }
+.token.keyword, .token.boolean, .token.important { color: var(--md-tok-keyword); }
+.token.string, .token.char, .token.template-string, .token.attr-value, .token.regex { color: var(--md-tok-string); }
+.token.comment, .token.prolog { color: var(--md-tok-comment); font-style: italic; }
+.token.number { color: var(--md-tok-number); }
+.token.class-name, .token.builtin { color: var(--md-tok-type); }
+table { border-collapse: separate; border-spacing: 0; border: 1px solid var(--md-table-line); border-radius: 6px; overflow: hidden; width: 100%; }
+th, td { padding: calc(var(--md-size) * 0.35) calc(var(--md-size) * 0.7); text-align: left; }
+th { font-weight: 600; background: var(--md-code-bg); }
+tr + tr td, thead + tbody tr td { border-top: 1px solid var(--md-table-line); }
+.math-display { text-align: center; overflow-x: auto; overflow-y: hidden; }
+.katex { font-size: 1.05em; }
+.pic { position: relative; display: inline-block; }
+.pic img { max-height: var(--md-max-picture); max-width: 100%; border-radius: 8px; display: block; }
+.pic .hide { position: absolute; top: 6px; right: 6px; border: 0; border-radius: 50%; width: 22px; height: 22px; cursor: pointer;
+  background: rgba(127, 127, 127, 0.45); color: white; font-size: 11px; opacity: 0; }
+.pic:hover .hide { opacity: 1; }
+.chip { display: inline-block; padding: 4px 10px; border-radius: 999px; background: var(--md-code-bg); color: var(--md-text-2); font-size: 0.9em; }
+.chip a { margin-left: 6px; cursor: pointer; }

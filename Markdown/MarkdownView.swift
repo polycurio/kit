@@ -123,6 +123,10 @@ public struct MarkdownView: View {
     }
 
     public var body: some View {
-        MdNative(blocks: mdBlocks(text), ctx: MdContext(style: style, base: pictureBase, shade: shade))
+        if renderer == .web && shade == nil {
+            MdWeb(text: text, style: style, base: pictureBase)
+        } else {
+            MdNative(blocks: mdBlocks(text), ctx: MdContext(style: style, base: pictureBase, shade: shade))
+        }
     }
 }
