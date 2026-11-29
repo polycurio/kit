@@ -89,11 +89,17 @@ struct MdWeb: View {
     let text: String
     let style: MdStyle
     let base: URL?
-    @State private var height: CGFloat = 1
+    @State private var height: CGFloat = 0
 
     var body: some View {
         if mdWebResources() != nil {
-            MdWebView(text: text, style: style, base: base, height: $height).frame(height: height)
+            // Drawn natively until the page has laid the reply out, so there is never a blank bubble.
+            ZStack(alignment: .topLeading) {
+                MdWebView(text: text, style: style, base: base, height: $height)
+                    .frame(height: max(height, 1))
+                    .opacity(height > 0 ? 1 : 0)
+                if height == 0 { MdNative(blocks: mdBlocks(text), ctx: MdContext(style: style, base: base, shade: nil)) }
+            }
         } else {
             MdNative(blocks: mdBlocks(text), ctx: MdContext(style: style, base: base, shade: nil)) // not shipped: draw natively
         }
