@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 mkdir -p build
 case "${1:-test}" in
   test)
-    swiftc -swift-version 5 -target arm64-apple-macos14.0 -o build/tests Core/*.swift App/*.swift UI/*.swift Testing/*.swift Tests/*.swift
+    swiftc -swift-version 5 -target arm64-apple-macos14.0 -o build/tests Core/*.swift App/*.swift UI/*.swift Markdown/*.swift(N) Markdown/SwiftMath/*.swift(N) Testing/*.swift Tests/*.swift
     ./build/tests "${@:2}"
     zsh Tests/release.zsh
     zsh Tests/sync.zsh
@@ -17,7 +17,7 @@ case "${1:-test}" in
     (cd ts && bun test)   # shared TypeScript (org/0008); the Swift build above never reads ts/
     ;;
   catalog)
-    swiftc -swift-version 5 -target arm64-apple-macos14.0 -parse-as-library -o build/catalog-tool UI/*.swift Core/{KeyCombo,Numbers}.swift Tools/catalog/main.swift
+    swiftc -swift-version 5 -target arm64-apple-macos14.0 -parse-as-library -o build/catalog-tool UI/*.swift Markdown/*.swift(N) Markdown/SwiftMath/*.swift(N) Core/{KeyCombo,Numbers}.swift Tools/catalog/main.swift
     ./build/catalog-tool build/catalog
     ;;
 esac

@@ -44,3 +44,11 @@ version_newer() {
 # When the app's own list already has KeyCombo or Numbers (its tests use them), add only the rest: ${KIT_UI:|KIT}.
 # A new file in Kit/UI comes with the next kit update; no app's build.sh has to change.
 KIT_UI=(Kit/UI/*.swift Kit/Core/KeyCombo.swift Kit/Core/Numbers.swift)
+
+# metis's replies drawn as Markdown (Kit/Markdown): only apps that show metis output opt in. Add $KIT_MD to the app
+# build and run `md_resources <app bundle>` before signing, so the maths fonts and the web renderer's files ship.
+KIT_MD=(Kit/Markdown/*.swift(N) Kit/Markdown/SwiftMath/*.swift(N))
+md_resources() {
+  [[ -d Kit/Markdown/Resources ]] && cp -R Kit/Markdown/Resources/. "$1/Contents/Resources/"
+  return 0
+}

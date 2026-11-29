@@ -1,0 +1,153 @@
+import Foundation
+
+private func fixture(_ name: String) -> String {
+    (try? String(contentsOfFile: "Tests/markdown/\(name).md", encoding: .utf8)) ?? ""
+}
+
+private func sources(_ blocks: [MdBlock]) -> [String] {
+    blocks.compactMap { if case .paragraph(let i) = $0 { return i.source }; return nil }
+}
+
+/// Every word of the text that a reader would see, in order (marks and fences left out).
+private func words(_ blocks: [MdBlock]) -> [String] {
+    var out: [String] = []
+    func inl(_ i: MdInline) { out += i.source.split(whereSeparator: { $0.isWhitespace }).map(String.init) }
+    func walk(_ b: MdBlock) {
+        switch b {
+        case .heading(_, let i), .paragraph(let i): inl(i)
+        case .list(_, _, let items): for it in items { it.blocks.forEach(walk) }
+        case .quote(let bs): bs.forEach(walk)
+        case .code(_, let t), .math(let t): out += t.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        case .table(let h, _, let rows): h.forEach(inl); rows.forEach { $0.forEach(inl) }
+        case .rule: break
+        case .image(let alt, _): out += alt.split(separator: " ").map(String.init)
+        }
+    }
+    blocks.forEach(walk)
+    return out
+}
+
+let markdownTests: [TestCase] = [
+    test("should split paragraphs on blank lines and join soft line breaks when parsing text") {
+        expectEqual(sources(parseMarkdown("first\nsecond\n\nthird")), ["first second", "third"])
+    },
+    test("should read headings 1 to 6 when a line starts with hashes and a space") {
+        let b = parseMarkdown("# one\n## two\n###### six\n####### seven\n#nohash")
+        expectEqual(b.count, 4)
+        if case .heading(1, let i) = b[0] { expectEqual(i.source, "one") } else { expect(false, "\(b[0])") }
+        if case .heading(2, _) = b[1] {} else { expect(false, "\(b[1])") }
+        if case .heading(6, let i) = b[2] { expectEqual(i.source, "six") } else { expect(false, "\(b[2])") }
+        expectEqual(sources(Array(b[3...])), ["####### seven #nohash"])
+    },
+    test("should nest lists by indent and keep the start number when parsing lists") {
+        let b = parseMarkdown("3. a\n4. b\n   - c")
+        guard case .list(true, 3, let items) = b.first, items.count == 2 else { expect(false, "\(b)"); return }
+        expectEqual(sources(items[0].blocks), ["a"])
+        guard items[1].blocks.count == 2, case .list(false, _, let inner) = items[1].blocks[1] else { expect(false, "\(items[1])"); return }
+        expectEqual(sources(inner[0].blocks), ["c"])
+        let t = parseMarkdown("- [ ] x\n- [x] y\n- z")
+        guard case .list(false, _, let ti) = t.first else { expect(false, "\(t)"); return }
+        expectEqual(ti.map(\.task), [false, true, nil])
+        expectEqual(sources(ti[0].blocks), ["x"])
+    },
+    test("should keep a list's items together when they are nested two deep") {
+        guard case .list(false, _, let items) = parseMarkdown(fixture("lists"))[1] else { expect(false); return }
+        expectEqual(items.count, 3)
+        guard case .list(false, _, let inner) = items[1].blocks.last else { expect(false, "\(items[1])"); return }
+        expectEqual(inner.count, 2)
+        guard case .list = inner[1].blocks.last else { expect(false, "\(inner[1])"); return }
+    },
+    test("should keep code verbatim with its language when a fence opens with backticks or tildes") {
+        expectEqual(parseMarkdown("```swift\nlet x = 1\n  y\n```"), [.code(lang: "swift", text: "let x = 1\n  y")])
+        expectEqual(parseMarkdown("~~~\n# not a heading\n~~~"), [.code(lang: nil, text: "# not a heading")])
+        expectEqual(parseMarkdown("```\nopen\nfence"), [.code(lang: nil, text: "open\nfence")])
+    },
+    test("should read display maths when it is fenced by $$ or \\[ \\]") {
+        expectEqual(parseMarkdown("$$\nx^2\n$$"), [.math("x^2")])
+        expectEqual(parseMarkdown("$$x^2$$"), [.math("x^2")])
+        expectEqual(parseMarkdown("\\[\na + b\n\\]"), [.math("a + b")])
+    },
+    test("should keep an unclosed $$ as text so far when the closing line has not come") {
+        expectEqual(sources(parseMarkdown("$$\nx^2 +")), ["$$ x^2 +"])
+    },
+    test("should split inline maths when it is fenced by $ or \\( \\)") {
+        expectEqual(mdInline("area $\\pi r^2$ here").spans, [.text("area "), .math("\\pi r^2"), .text(" here")])
+        expectEqual(mdInline("so \\(e^x\\)").spans, [.text("so "), .math("e^x")])
+        expectEqual(mdInline("`$x$` stays code").spans, [.text("`$x$` stays code")])
+        expectEqual(mdInline("an escaped \\$x$ stays").spans, [.text("an escaped \\$x$ stays")])
+    },
+    test("should leave money as text when a dollar sign is followed by a digit or a space") {
+        expectEqual(mdInline("$5 and $10").spans, [.text("$5 and $10")])
+        expectEqual(mdInline("costs $3.50").spans, [.text("costs $3.50")])
+        expectEqual(mdInline("a $ b $ c").spans, [.text("a $ b $ c")])
+    },
+    test("should read a table with alignment when a header row is followed by a dash row") {
+        let b = parseMarkdown("| a | b |\n|:--|--:|\n| 1 | 2 |")
+        guard case .table(let h, let al, let rows) = b.first else { expect(false, "\(b)"); return }
+        expectEqual(h.map(\.source), ["a", "b"])
+        expectEqual(al, [.left, .right])
+        expectEqual(rows.map { $0.map(\.source) }, [["1", "2"]])
+        guard case .table(_, let al2, let rows2) = parseMarkdown(fixture("tables"))[1] else { expect(false); return }
+        expectEqual(al2, [.left, .center, .right])
+        expectEqual(rows2.count, 3)
+        expectEqual(sources(parseMarkdown("| only a header |")), ["| only a header |"])
+    },
+    test("should pad or cut a table row when it has a different number of cells than the header") {
+        guard case .table(_, _, let rows) = parseMarkdown("a | b\n--|--\n1\n1 | 2 | 3").first else { expect(false); return }
+        expectEqual(rows.map { $0.map(\.source) }, [["1", ""], ["1", "2"]])
+    },
+    test("should read a quote with blocks inside when lines start with >") {
+        let b = parseMarkdown(fixture("quotes"))
+        guard case .quote(let inner) = b.first else { expect(false, "\(b)"); return }
+        expectEqual(sources(inner), ["**metis:** It rounds the frame count down; use ceil in Export.swift."])
+        guard case .list = inner.last else { expect(false, "\(inner)"); return }
+        expectEqual(sources(Array(b.dropFirst())), ["Back to normal."])
+    },
+    test("should read a rule when a line is --- or ***") {
+        expectEqual(parseMarkdown("a\n\n---\n\n***\nb").filter { $0 == .rule }.count, 2)
+    },
+    test("should read a picture block when an image is alone on its line") {
+        expectEqual(parseMarkdown("![cat](~/x.png)"), [.image(alt: "cat", src: "~/x.png")])
+        expectEqual(sources(parseMarkdown("see ![t](x.png) here")), ["see ![t](x.png) here"])
+    },
+    test("should return no blocks when the text is empty or only spaces") {
+        expectEqual(parseMarkdown(""), [])
+        expectEqual(parseMarkdown("  \n\n \t"), [])
+    },
+    test("should parse a 10 KB reply in under 5 ms when the reply is long") {
+        let all = ["basics", "lists", "code", "tables", "math", "quotes"].map(fixture).joined(separator: "\n\n")
+        var big = ""
+        while big.utf8.count < 10_000 { big += all + "\n\n" }
+        var times: [Double] = []
+        for _ in 0..<20 {
+            let t = Date()
+            _ = parseMarkdown(big)
+            times.append(Date().timeIntervalSince(t))
+        }
+        let median = times.sorted()[10]
+        expect(median < 0.005, "median \(median * 1000) ms")
+    },
+    test("should show half-written Markdown as text when a reply is cut mid-block") {
+        for name in ["tables", "math", "code", "lists"] {
+            let full = fixture(name)
+            let lines = full.components(separatedBy: "\n")
+            for n in 1...lines.count {
+                let cut = lines.prefix(n).joined(separator: "\n")
+                let seen = Set(words(parseMarkdown(cut)))
+                for line in lines.prefix(n) {
+                    for w in line.split(separator: " ") where w.count > 3 && w.allSatisfy({ $0.isLetter }) {
+                        expect(seen.contains(String(w)) || seen.contains(where: { $0.contains(w) }), "\(name) cut at \(n) lost '\(w)'")
+                    }
+                }
+            }
+        }
+    },
+    test("should read every fixture without losing a word when the whole file is parsed") {
+        for name in ["basics", "edge", "pictures"] {
+            let seen = words(parseMarkdown(fixture(name))).joined(separator: " ")
+            for w in fixture(name).split(whereSeparator: { $0.isWhitespace }) where w.count > 4 && w.allSatisfy({ $0.isLetter }) {
+                expect(seen.contains(w), "\(name) lost '\(w)'")
+            }
+        }
+    },
+]
