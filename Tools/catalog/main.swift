@@ -143,6 +143,7 @@ struct MarkdownPictures: View {
 @main struct Catalog {
     @MainActor static func main() {
         NSApplication.shared.setActivationPolicy(.prohibited)
+        MdSettings.defaults = UserDefaults(suiteName: "kit.catalog") ?? .standard // never his real settings
         let dir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "build/catalog"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let pages: [(String, AnyView)] = [("status-rows", AnyView(StatusRows())), ("controls", AnyView(Controls())), ("glass", AnyView(Glass())),
