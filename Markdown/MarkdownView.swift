@@ -79,14 +79,51 @@ public enum MdSettings {
     }
 }
 
+/// Redraws views when the house-wide settings change, here or in another app (the suite is shared).
+public final class MdLive: NSObject, ObservableObject {
+    public static let shared = MdLive(defaults: MdSettings.defaults)
+    private let defaults: UserDefaults
+    private static let keys = ["mdRenderer", "mdWebPictures"]
+
+    public init(defaults: UserDefaults) {
+        self.defaults = defaults
+        super.init()
+        for k in Self.keys { defaults.addObserver(self, forKeyPath: k, options: [.new], context: nil) }
+    }
+
+    deinit { for k in Self.keys { defaults.removeObserver(self, forKeyPath: k) } }
+
+    public override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        if Thread.isMainThread { objectWillChange.send() } else { DispatchQueue.main.async { self.objectWillChange.send() } }
+    }
+}
+
 private struct MdRendererKey: EnvironmentKey {
-    static var defaultValue: MdRenderer { MdSettings.renderer }
+    static let defaultValue: MdRenderer? = nil
 }
 
 extension EnvironmentValues {
-    public var mdRenderer: MdRenderer {
+    /// Forces one renderer for part of a window (the catalog's comparison); nil follows the house-wide setting.
+    public var mdRenderer: MdRenderer? {
         get { self[MdRendererKey.self] }
         set { self[MdRendererKey.self] = newValue }
+    }
+}
+
+/// The house-wide reply settings, for any app's Settings: one switch for metis, Noema and the rest.
+public struct MdSettingsSection: View {
+    @ObservedObject private var live = MdLive.shared
+    public init() {}
+
+    public var body: some View {
+        SwiftUI.Section("Replies") {
+            Picker("Draw replies", selection: Binding(get: { MdSettings.renderer }, set: { MdSettings.renderer = $0 })) {
+                Text("Native (light)").tag(MdRenderer.native)
+                Text("Web (exact)").tag(MdRenderer.web)
+            }
+            Toggle("Load pictures from the web", isOn: Binding(get: { MdSettings.webPictures }, set: { MdSettings.webPictures = $0 }))
+            Text("One setting for metis and Noema. Web draws replies like the chat websites, using more memory.").note()
+        }
     }
 }
 
@@ -116,14 +153,15 @@ public struct MarkdownView: View {
     let style: MdStyle
     let pictureBase: URL?
     let shade: ((Int) -> MdShade)?
-    @Environment(\.mdRenderer) private var renderer
+    @Environment(\.mdRenderer) private var forced
+    @ObservedObject private var live = MdLive.shared
 
     public init(_ text: String, style: MdStyle = .chat, pictureBase: URL? = nil, shade: ((Int) -> MdShade)? = nil) {
         self.text = text; self.style = style; self.pictureBase = pictureBase; self.shade = shade
     }
 
     public var body: some View {
-        if renderer == .web && shade == nil {
+        if (forced ?? MdSettings.renderer) == .web && shade == nil {
             MdWeb(text: text, style: style, base: pictureBase)
         } else {
             MdNative(blocks: mdBlocks(text), ctx: MdContext(style: style, base: pictureBase, shade: shade))

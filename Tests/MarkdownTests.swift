@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ImageIO
+import Combine
 
 private func fixture(_ name: String) -> String {
     (try? String(contentsOfFile: "Tests/markdown/\(name).md", encoding: .utf8)) ?? ""
@@ -346,6 +347,20 @@ let markdownTests: [TestCase] = [
         var c = URLComponents(); c.scheme = "metis-file"; c.path = f.path
         expect(mdFileURL(c.url!) == nil)
         expect(mdFileURL(URL(string: "https://example.com/a.png")!) == nil)
+    },
+    test("should tell views to redraw when the renderer setting changes in the shared suite") {
+        let d = UserDefaults(suiteName: "kit.tests.md.live")!
+        defer { d.removePersistentDomain(forName: "kit.tests.md.live") }
+        let live = MdLive(defaults: d)
+        var fired = 0
+        let sub = live.objectWillChange.sink { fired += 1 }
+        d.set("web", forKey: "mdRenderer")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        expect(fired >= 1, "fired \(fired)")
+        d.set(false, forKey: "mdWebPictures")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        expect(fired >= 2, "fired \(fired)")
+        sub.cancel()
     },
 ]
 
