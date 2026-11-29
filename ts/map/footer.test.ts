@@ -133,3 +133,15 @@ test('should keep the footer to about 150 tokens however many areas match', () =
   }
   expect(context(w.footer(bash(w.root, 'grep -rn x many', files.join('\n')))).length).toBeLessThanOrEqual(600);
 });
+
+test('should count every search in an area with nothing known, and word the hint as told', () => {
+  const w = world();
+  const hinted: string[][] = [];
+  const f = createFooter({ store: w.map, home: '/h', repoOf: (p) => (p.startsWith(w.root + '/') ? { key: 'R', root: w.root, owner: 'a' } : null), automated: () => false,
+    hint: (u) => (hinted.push(u.map((x) => x.path)), `propose a note for ${u.map((x) => x.label).join(', ')}`) });
+  expect(context(f(bash(w.root, 'grep -n x src/z.ts', '1:x')))).toContain('- propose a note for src');
+  f(bash(w.root, 'grep -n x src/z.ts', '1:x'));
+  f(bash(w.root, 'grep -n x apps/bar/a.swift', '1:x'));
+  expect(hinted).toEqual([[join(w.root, 'src')]]);
+  expect(w.map.unknown(5)).toEqual([{ repo: 'R', area: 'src', root: w.root, n: 2 }]);
+});

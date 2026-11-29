@@ -161,8 +161,13 @@ const sourceOf = (a: Area) => {
   return p.source === 'skill' ? `skill ${basename(dirname(p.ref))}` : p.ref;
 };
 
-/** The footer as Claude Code PostToolUse output, or '' for none. Shown state lives in memory for a day. */
-export function createFooter(d: { store: MapStore; home: string; repoOf?: RepoOf; now?: () => number; budgetMs?: number; automated?: (cwd: string) => boolean }) {
+export type Unknown = { label: string; path: string };
+const HINT = (u: Unknown[]) => `nothing known yet about ${u.map((x) => x.label).join(', ')}. If you work out what one is for, suggest a one-line note on it to the user.`;
+
+/** The footer as Claude Code PostToolUse output, or '' for none. Shown state lives in memory for a day. Every match
+ *  in an area with nothing known is counted in the store (what drafts are made from); `hint` words the one-time
+ *  line about those areas. */
+export function createFooter(d: { store: MapStore; home: string; repoOf?: RepoOf; now?: () => number; budgetMs?: number; automated?: (cwd: string) => boolean; hint?: (u: Unknown[]) => string }) {
   const repoOf = d.repoOf ?? gitRepoOf();
   const automated = d.automated ?? ((cwd: string) => isAutomated(cwd, d.home));
   const now = d.now ?? Date.now;
@@ -174,7 +179,7 @@ export function createFooter(d: { store: MapStore; home: string; repoOf?: RepoOf
     if (!input?.session_id || !input.cwd || automated(input.cwd)) return '';
     const paths = matchedPaths(input, d.home);
     if (!paths.length) return '';
-    const found = new Map<string, { area: Area; root: string; hits: number }>();
+    const found = new Map<string, { area: Area; root: string; key: string; hits: number }>();
     for (const p of paths) {
       if (over()) return '';
       const r = repoOf(p);
@@ -187,8 +192,9 @@ export function createFooter(d: { store: MapStore; home: string; repoOf?: RepoOf
       const k = `${r.key}\0${area.area}`;
       const f = found.get(k);
       if (f) f.hits++;
-      else found.set(k, { area, root: r.root, hits: 1 });
+      else found.set(k, { area, root: r.root, key: r.key, hits: 1 });
     }
+    for (const f of found.values()) if (!f.area.purpose && !f.area.note) d.store.searched(f.key, f.area.area, f.root);
     const t = now();
     for (const [k, s] of shown) if (t - s.at > TTL_MS) shown.delete(k);
     const key = `${input.session_id}\0${input.agent_id ?? ''}`;
@@ -200,16 +206,16 @@ export function createFooter(d: { store: MapStore; home: string; repoOf?: RepoOf
     const roots = new Set([...found.values()].map((f) => f.root));
     const label = (f: { area: Area; root: string }) => (roots.size > 1 ? `${basename(f.root)}/${f.area.area}` : f.area.area);
     const lines: string[] = [];
-    const unknown: string[] = [];
+    const unknown: Unknown[] = [];
     for (const [k, f] of fresh) {
       state.areas.add(k);
       const text = f.area.note?.text ?? f.area.purpose?.text;
       if (text) lines.push(`- ${label(f)}: ${text} (${sourceOf(f.area)})`);
-      else unknown.push(label(f));
+      else unknown.push({ label: label(f), path: join(f.root, f.area.area) });
     }
     if (unknown.length && !state.hinted) {
       state.hinted = true;
-      lines.push(`- nothing known yet about ${unknown.join(', ')}. If you work out what one is for, suggest a one-line note on it to the user.`);
+      lines.push(`- ${(d.hint ?? HINT)(unknown)}`);
     }
     if (!lines.length) return '';
     let text = `Code map, what the matched folders are for:\n${lines.join('\n')}`;
