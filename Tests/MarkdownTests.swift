@@ -150,4 +150,35 @@ let markdownTests: [TestCase] = [
             }
         }
     },
+    test("should read a formatted reply as paragraphs, bullets, numbered steps and code") {
+        let md = "Two chats are running:\n- **zebra**: replying PONG\n- copilot: empty state\n\n1. Open `devs`\n2. Restart\n```\ndevs up\n```"
+        let b = parseMarkdown(md)
+        expectEqual(b.count, 4)
+        expectEqual(sources([b[0]]), ["Two chats are running:"])
+        guard case .list(false, _, let bullets) = b[1], case .list(true, 1, let steps) = b[2] else { expect(false, "\(b)"); return }
+        expectEqual(bullets.flatMap { sources($0.blocks) }, ["**zebra**: replying PONG", "copilot: empty state"])
+        expectEqual(steps.flatMap { sources($0.blocks) }, ["Open `devs`", "Restart"])
+        expectEqual(b[3], .code(lang: nil, text: "devs up"))
+    },
+    test("should speak a formatted reply without its marks and skip code") {
+        let m = mdSpeech(parseMarkdown("Running:\n- **zebra** chat\n```\nx\n```\nDone."))
+        expectEqual(m.text, "Running:\nzebra chat\nDone.")
+        expectEqual(m.starts, [0, 9, nil, 20])
+    },
+    test("should find which block and where in it the spoken word is") {
+        let m = mdSpeech(parseMarkdown("Running:\n- **zebra** chat"))
+        expectEqual(m.locate(NSRange(location: 9, length: 5))?.block, 1)
+        expectEqual(m.locate(NSRange(location: 9, length: 5))?.local, NSRange(location: 0, length: 5))
+        expectEqual(m.locate(NSRange(location: 0, length: 7))?.block, 0)
+        expectEqual(m.locate(NSRange(location: 99, length: 1))?.block, nil)
+    },
+    test("should skip tables and maths when building what the voice reads") {
+        let m = mdSpeech(parseMarkdown("Here:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n$$\nx^2\n$$\n\n# Done"))
+        expectEqual(m.text, "Here:\nDone")
+        expectEqual(m.starts, [0, nil, nil, 6])
+    },
+    test("should number leaves the same way for speech and drawing when lists and quotes nest") {
+        let b = parseMarkdown(fixture("lists") + "\n\n" + fixture("quotes"))
+        expectEqual(b.map(mdLeafCount).reduce(0, +), mdSpeech(b).starts.count)
+    },
 ]

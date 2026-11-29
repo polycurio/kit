@@ -364,3 +364,72 @@ public func mdInline(_ source: String) -> MdInline {
     flush()
     return MdInline(spans: spans, source: source)
 }
+
+// MARK: - Speech
+
+/// What the voice reads, and where each leaf starts in it. A leaf is one heading, paragraph, list-item paragraph
+/// or quote paragraph (read), or one code block, maths block, table, rule or picture (shown, not read), in
+/// reading order: the renderer numbers leaves the same way (`mdLeafCount`) so the spoken word can be lit.
+public struct MdSpeech: Equatable, Sendable {
+    public let text: String
+    public let starts: [Int?]   // UTF-16 start of each leaf in `text`, as AVSpeechSynthesizer reports ranges
+    public let lengths: [Int]
+
+    /// The leaf being spoken and the word's range inside that leaf's plain text.
+    public func locate(_ r: NSRange) -> (block: Int, local: NSRange)? {
+        for (i, s) in starts.enumerated() {
+            guard let s, r.location >= s, r.location < s + lengths[i] else { continue }
+            let loc = r.location - s
+            return (i, NSRange(location: loc, length: min(r.length, lengths[i] - loc)))
+        }
+        return nil
+    }
+}
+
+/// The words of a line without their marks; maths reads as its TeX without backslashes and braces.
+public func mdPlain(_ inline: MdInline) -> String {
+    let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    return inline.spans.map { span -> String in
+        switch span {
+        case .text(let md): return (try? AttributedString(markdown: md, options: opts)).map { String($0.characters) } ?? md
+        case .math(let tex): return tex.replacingOccurrences(of: #"[\\{}]"#, with: "", options: .regularExpression)
+        }
+    }.joined()
+}
+
+/// How many leaves a block holds (see MdSpeech).
+public func mdLeafCount(_ b: MdBlock) -> Int {
+    switch b {
+    case .list(_, _, let items): return items.reduce(0) { $0 + $1.blocks.reduce(0) { $0 + mdLeafCount($1) } }
+    case .quote(let inner): return inner.reduce(0) { $0 + mdLeafCount($1) }
+    default: return 1
+    }
+}
+
+/// Every leaf's spoken text in reading order; nil for one that is shown but not read.
+public func mdLeafTexts(_ blocks: [MdBlock]) -> [String?] {
+    var out: [String?] = []
+    func walk(_ b: MdBlock) {
+        switch b {
+        case .heading(_, let i), .paragraph(let i): out.append(mdPlain(i))
+        case .list(_, _, let items): for it in items { it.blocks.forEach(walk) }
+        case .quote(let inner): inner.forEach(walk)
+        default: out.append(nil)
+        }
+    }
+    blocks.forEach(walk)
+    return out
+}
+
+public func mdSpeech(_ blocks: [MdBlock]) -> MdSpeech {
+    var text = ""
+    var starts: [Int?] = [], lengths: [Int] = []
+    for leaf in mdLeafTexts(blocks) {
+        guard let p = leaf else { starts.append(nil); lengths.append(0); continue }
+        if !text.isEmpty { text += "\n" }
+        starts.append((text as NSString).length)
+        lengths.append((p as NSString).length)
+        text += p
+    }
+    return MdSpeech(text: text, starts: starts, lengths: lengths)
+}
