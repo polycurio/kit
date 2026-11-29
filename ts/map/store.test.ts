@@ -68,3 +68,28 @@ test('should keep repos apart and filter areas by source', () => {
   expect(m.lookup('r2', 'a/x')?.purpose).toBeNull();
   expect(m.areas('r1', ['adr', 'skill'])).toEqual(['d']);
 });
+
+test('should keep one waiting draft per area, newest wins, until it is dropped', () => {
+  const m = openMap(fresh(), () => 7);
+  m.draft({ repo: 'r', area: 'a', text: 'first', by: 'session', ref: 'i1' });
+  m.draft({ repo: 'r', area: 'a', text: 'second', by: 'metis', ref: 'i2' });
+  expect(m.drafts()).toEqual([{ repo: 'r', area: 'a', text: 'second', by: 'metis', ref: 'i2', at: 7 }]);
+  expect(m.getDraft('r', 'a')?.ref).toBe('i2');
+  m.dropDraft('r', 'a');
+  expect(m.drafts()).toEqual([]);
+  expect(m.getDraft('r', 'a')).toBeNull();
+});
+
+test('should list the most-searched areas that still have no purpose, note or draft', () => {
+  const m = openMap(fresh());
+  for (let i = 0; i < 3; i++) m.searched('r', 'busy', '/w');
+  m.searched('r', 'quiet', '/w');
+  for (const a of ['known', 'noted', 'drafted']) for (let i = 0; i < 5; i++) m.searched('r', a, '/w');
+  m.put('r', new Map([['known', p('K')]]));
+  m.note('r', 'noted', 'n');
+  m.draft({ repo: 'r', area: 'drafted', text: 'd', by: 'metis', ref: 'x' });
+  expect(m.unknown(10)).toEqual([{ repo: 'r', area: 'busy', root: '/w', n: 3 }, { repo: 'r', area: 'quiet', root: '/w', n: 1 }]);
+  expect(m.unknown(1).map((u) => u.area)).toEqual(['busy']);
+  m.forget('r', 'busy');
+  expect(m.unknown(10).map((u) => u.area)).toEqual(['quiet']);
+});
