@@ -307,6 +307,21 @@ let markdownTests: [TestCase] = [
         MdHidden.set("a.png", hidden: false)
         expectEqual(MdHidden.isHidden("a.png"), false)
     },
+    test("should draw an image when the TeX is valid") {
+        let img = mdMathImage("x^2 + \\frac{a}{b}", size: 14, color: .black, display: false)
+        expect(img != nil)
+        expect((img?.size.width ?? 0) > 20, "width \(img?.size.width ?? 0)")
+    },
+    test("should return nil when the TeX does not parse") {
+        expect(mdMathImage("\\frac{", size: 14, color: .black, display: false) == nil)
+    },
+    test("should draw display maths taller than inline maths for the same TeX") {
+        let tex = "\\sum_{k=1}^{n} k"
+        guard let a = mdMathImage(tex, size: 14, color: .black, display: false), let b = mdMathImage(tex, size: 14, color: .black, display: true) else {
+            expect(false, "no image"); return
+        }
+        expect(b.size.height > a.size.height, "display \(b.size.height) vs inline \(a.size.height)")
+    },
 ]
 
 /// A plain PNG of the given size in the temporary folder.

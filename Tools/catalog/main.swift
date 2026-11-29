@@ -131,6 +131,11 @@ struct MarkdownPictures: View {
         for (name, view) in pages {
             for dark in [false, true] { write(view, dark: dark, "\(dir)/\(name)-\(dark ? "dark" : "light").png") }
         }
-        print("wrote \(pages.count * 2) pictures to \(dir)")
+        // Maths at 1x, as his external display shows it (thin strokes are where 1x breaks first).
+        let r = ImageRenderer(content: MarkdownView(mdFixture("math"), style: .chat).frame(width: 320, alignment: .leading).padding(12)
+            .background(Color.white).environment(\.colorScheme, .light))
+        r.scale = 1
+        if let cg = r.cgImage { try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/markdown-math-1x.png")) }
+        print("wrote \(pages.count * 2 + 1) pictures to \(dir)")
     }
 }
