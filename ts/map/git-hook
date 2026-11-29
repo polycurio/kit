@@ -1,0 +1,20 @@
+#!/bin/sh
+# git-hook <queue> <post-commit|post-merge|post-checkout> [git's hook arguments]
+# Installed by githooks.ts. Appends one line to the code map's queue and returns: no refresh runs here, and it
+# never fails the git command. Git runs hooks from the worktree root.
+q=$1 hook=$2
+shift 2 2>/dev/null || exit 0
+case $hook in
+  post-checkout) [ "$3" = 1 ] && [ "$1" != "$2" ] || exit 0; from=$1 to=$2 ;;
+  post-merge) from=$(git rev-parse -q --verify ORIG_HEAD 2>/dev/null) to=$(git rev-parse -q --verify HEAD 2>/dev/null) ;;
+  post-commit) from=$(git rev-parse -q --verify 'HEAD^' 2>/dev/null) to=$(git rev-parse -q --verify HEAD 2>/dev/null) ;;
+  *) exit 0 ;;
+esac
+case $from in *[!0]*) ;; *) from= ;; esac # a new worktree or clone checks out from the zero commit: all of it is new
+root=$(pwd -P | sed 's/\\/\\\\/g; s/"/\\"/g')
+if [ -n "$from" ] && [ -n "$to" ]; then
+  printf '{"root":"%s","from":"%s","to":"%s"}\n' "$root" "$from" "$to" >> "$q" 2>/dev/null
+else
+  printf '{"root":"%s","full":true}\n' "$root" >> "$q" 2>/dev/null
+fi
+exit 0
