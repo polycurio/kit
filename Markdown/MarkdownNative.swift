@@ -47,6 +47,26 @@ private func mdToneColor(_ t: MdTone) -> Color? {
 
 private let mdInlineOptions = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
 
+nonisolated(unsafe) private var mdAttrCache: [String: AttributedString] = [:]
+private let mdAttrLock = NSLock()
+
+/// Inline Markdown as styled text (code in its pill), made once per text and size: SwiftUI redraws a bubble on
+/// every streamed part and every spoken word.
+func mdAttributed(_ md: String, style: MdStyle) -> AttributedString {
+    let key = "\(style.codeSize)|\(md)"
+    mdAttrLock.lock(); defer { mdAttrLock.unlock() }
+    if let a = mdAttrCache[key] { return a }
+    var a = (try? AttributedString(markdown: md, options: mdInlineOptions)) ?? AttributedString(md)
+    mdInlineParseCount += 1
+    for run in a.runs where run.inlinePresentationIntent?.contains(.code) == true {
+        a[run.range].font = .system(size: style.codeSize, design: .monospaced)
+        a[run.range].backgroundColor = style.codeBackground
+    }
+    if mdAttrCache.count > 2000 { mdAttrCache.removeAll() }
+    mdAttrCache[key] = a
+    return a
+}
+
 /// One line of inline Markdown as a Text, lit by `shade`.
 func mdText(_ inline: MdInline, ctx: MdContext, shade: MdShade) -> Text {
     var out = Text(verbatim: "")
@@ -54,11 +74,7 @@ func mdText(_ inline: MdInline, ctx: MdContext, shade: MdShade) -> Text {
     for span in inline.spans {
         switch span {
         case .text(let md):
-            var a = (try? AttributedString(markdown: md, options: mdInlineOptions)) ?? AttributedString(md)
-            for run in a.runs where run.inlinePresentationIntent?.contains(.code) == true {
-                a[run.range].font = .system(size: ctx.style.codeSize, design: .monospaced)
-                a[run.range].backgroundColor = ctx.style.codeBackground
-            }
+            var a = mdAttributed(md, style: ctx.style)
             let plain = String(a.characters)
             let n = plain.utf16.count
             for run in mdToneRuns(offset: offset, length: n, shade: shade) {

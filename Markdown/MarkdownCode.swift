@@ -105,7 +105,14 @@ public func mdHighlight(_ code: String, lang: String?) -> [MdToken] {
     return out
 }
 
+nonisolated(unsafe) private var mdCodeCache: [String: AttributedString] = [:]
+private let mdCodeLock = NSLock()
+
+/// A code block coloured, once per text, language and size.
 func mdHighlighted(_ code: String, lang: String?, style: MdStyle) -> AttributedString {
+    let key = "\(lang ?? "")|\(style.codeSize)|\(code)"
+    mdCodeLock.lock(); defer { mdCodeLock.unlock() }
+    if let a = mdCodeCache[key] { return a }
     var out = AttributedString()
     for t in mdHighlight(code, lang: lang) {
         var a = AttributedString(t.text)
@@ -113,6 +120,8 @@ func mdHighlighted(_ code: String, lang: String?, style: MdStyle) -> AttributedS
         if t.kind == .comment { a.font = .system(size: style.codeSize, design: .monospaced).italic() }
         out += a
     }
+    if mdCodeCache.count > 200 { mdCodeCache.removeAll() }
+    mdCodeCache[key] = out
     return out
 }
 

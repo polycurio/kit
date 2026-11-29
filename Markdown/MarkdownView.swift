@@ -134,10 +134,15 @@ nonisolated(unsafe) private var mdCache: [String: [MdBlock]] = [:]
 nonisolated(unsafe) private var mdCacheOrder: [String] = []
 private let mdCacheLock = NSLock()
 
-/// The blocks of a text, parsed once: the last 64 texts are kept (a chat redraws the same replies often).
+/// The blocks of a text, parsed once: the 64 most recently drawn texts are kept (a chat redraws the same replies often).
 func mdBlocks(_ text: String) -> [MdBlock] {
     mdCacheLock.lock(); defer { mdCacheLock.unlock() }
-    if let b = mdCache[text] { return b }
+    if let b = mdCache[text] {
+        // Least recently used goes first: a reply streaming in (a new text per part) never pushes out the chat's others.
+        if let i = mdCacheOrder.lastIndex(of: text) { mdCacheOrder.remove(at: i) }
+        mdCacheOrder.append(text)
+        return b
+    }
     let b = parseMarkdown(text)
     mdParseCount += 1
     mdCache[text] = b

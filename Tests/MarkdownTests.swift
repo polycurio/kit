@@ -362,6 +362,23 @@ let markdownTests: [TestCase] = [
         expect(fired >= 2, "fired \(fired)")
         sub.cancel()
     },
+    test("should keep a text that is drawn often when many new texts arrive") {
+        let keep = "kept \(UUID().uuidString)"
+        let before = mdParseCount
+        _ = mdBlocks(keep)
+        for i in 0..<200 {
+            _ = mdBlocks("streamed part \(i) \(UUID().uuidString)")
+            if i % 10 == 0 { _ = mdBlocks(keep) }
+        }
+        expectEqual(mdParseCount - before, 201) // the kept text was parsed once, every new part once
+    },
+    test("should read an inline span once when it is drawn or spoken twice") {
+        let md = "a **bold** word \(UUID().uuidString)"
+        let before = mdInlineParseCount
+        _ = mdAttributed(md, style: .chat); _ = mdAttributed(md, style: .chat)
+        _ = mdPlain(mdInline(md)); _ = mdPlain(mdInline(md))
+        expectEqual(mdInlineParseCount - before, 2) // once for drawing, once for speech
+    },
 ]
 
 /// A plain PNG of the given size in the temporary folder.

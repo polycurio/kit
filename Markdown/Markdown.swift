@@ -388,12 +388,27 @@ public struct MdSpeech: Equatable, Sendable {
     }
 }
 
+nonisolated(unsafe) var mdInlineParseCount = 0
+nonisolated(unsafe) private var mdPlainCache: [String: String] = [:]
+private let mdPlainLock = NSLock()
+
+/// The words of inline Markdown without its marks, read once per text (a streamed reply re-reads the same lines).
+private func mdPlainText(_ md: String) -> String {
+    mdPlainLock.lock(); defer { mdPlainLock.unlock() }
+    if let p = mdPlainCache[md] { return p }
+    let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    let p = (try? AttributedString(markdown: md, options: opts)).map { String($0.characters) } ?? md
+    mdInlineParseCount += 1
+    if mdPlainCache.count > 2000 { mdPlainCache.removeAll() }
+    mdPlainCache[md] = p
+    return p
+}
+
 /// The words of a line without their marks; maths reads as its TeX without backslashes and braces.
 public func mdPlain(_ inline: MdInline) -> String {
-    let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    return inline.spans.map { span -> String in
+    inline.spans.map { span -> String in
         switch span {
-        case .text(let md): return (try? AttributedString(markdown: md, options: opts)).map { String($0.characters) } ?? md
+        case .text(let md): return mdPlainText(md)
         case .math(let tex): return tex.replacingOccurrences(of: #"[\\{}]"#, with: "", options: .regularExpression)
         }
     }.joined()
