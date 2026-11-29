@@ -343,6 +343,22 @@ let markdownTests: [TestCase] = [
         expectEqual(mdPictureSource(dir.path + "/my%20caf%C3%A9.png", base: nil), .file(f))
         expectEqual(mdPictureSource("my%20caf%C3%A9.png", base: dir), .file(f))
     },
+    test("should read maths inside bold or a link without the marks when the voice reads it") {
+        expectEqual(mdPlain(mdInline("**area $x^2$ here** now")), "area x^2 here now")
+        expectEqual(mdPlain(mdInline("see [the $y$ rule](https://a.b) ok")), "see the y rule ok")
+    },
+    test("should draw maths inside bold or a link with the words around it styled when drawn natively") {
+        let pieces = mdPieces(mdInline("**area $x^2$ here** now"), style: .chat)
+        expectEqual(pieces.count, 3)
+        guard pieces.count == 3, case .text(let a) = pieces[0], case .math(let tex) = pieces[1], case .text(let b) = pieces[2] else { return }
+        expectEqual(String(a.characters), "area ")
+        expectEqual(tex, "x^2")
+        expectEqual(String(b.characters), " here now")
+        expect(a.runs.first?.inlinePresentationIntent?.contains(.stronglyEmphasized) == true, "the words before the maths are bold")
+        let link = mdPieces(mdInline("see [the $y$ rule](https://a.b)"), style: .chat)
+        guard case .text(let l) = link.last else { return expect(false, "no text after the maths") }
+        expectEqual(l.runs.first?.link, URL(string: "https://a.b"))
+    },
     test("should draw an image when the TeX is valid") {
         let img = mdMathImage("x^2 + \\frac{a}{b}", size: 14, color: .black, display: false)
         expect(img != nil)

@@ -404,14 +404,39 @@ private func mdPlainText(_ md: String) -> String {
     return p
 }
 
+/// A line read as one piece of Markdown, each maths span standing in it as one private-use character, so marks
+/// around maths ("**area $x$ here**", "[the $y$ rule](…)") still pair up.
+func mdJoined(_ inline: MdInline) -> (md: String, maths: [String]) {
+    var md = "", maths: [String] = []
+    for span in inline.spans {
+        switch span {
+        case .text(let t): md += t
+        case .math(let tex):
+            md.unicodeScalars.append(Unicode.Scalar(0xE000 + UInt32(min(maths.count, 0x18FF)))!)
+            maths.append(tex)
+        }
+    }
+    return (md, maths)
+}
+
+/// Which maths span a stand-in character holds (see mdJoined), or nil for an ordinary character.
+func mdMathIndex(_ c: Character, of maths: [String]) -> Int? {
+    guard c.unicodeScalars.count == 1, let v = c.unicodeScalars.first?.value, v >= 0xE000, Int(v - 0xE000) < maths.count else { return nil }
+    return Int(v - 0xE000)
+}
+
+/// Maths as the voice reads it: its TeX without backslashes and braces.
+func mdTexPlain(_ tex: String) -> String { tex.replacingOccurrences(of: #"[\\{}]"#, with: "", options: .regularExpression) }
+
 /// The words of a line without their marks; maths reads as its TeX without backslashes and braces.
 public func mdPlain(_ inline: MdInline) -> String {
-    inline.spans.map { span -> String in
-        switch span {
-        case .text(let md): return mdPlainText(md)
-        case .math(let tex): return tex.replacingOccurrences(of: #"[\\{}]"#, with: "", options: .regularExpression)
-        }
-    }.joined()
+    let (md, maths) = mdJoined(inline)
+    guard !md.isEmpty else { return "" }
+    let p = mdPlainText(md)
+    guard !maths.isEmpty else { return p }
+    var out = ""
+    for ch in p { if let i = mdMathIndex(ch, of: maths) { out += mdTexPlain(maths[i]) } else { out.append(ch) } }
+    return out
 }
 
 /// How many leaves a block holds (see MdSpeech).

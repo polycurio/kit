@@ -67,14 +67,37 @@ func mdAttributed(_ md: String, style: MdStyle) -> AttributedString {
     return a
 }
 
+/// One stretch of a drawn line: styled words, or maths between them.
+enum MdPiece { case text(AttributedString), math(String) }
+
+/// A line read once as a whole (so bold or a link around maths keeps its marks paired), then cut at its maths.
+func mdPieces(_ inline: MdInline, style: MdStyle) -> [MdPiece] {
+    let (md, maths) = mdJoined(inline)
+    guard !md.isEmpty else { return [] }
+    let a = mdAttributed(md, style: style)
+    guard !maths.isEmpty else { return [.text(a)] }
+    var out: [MdPiece] = []
+    var start = a.startIndex, i = a.startIndex
+    while i < a.endIndex {
+        let next = a.characters.index(after: i)
+        if let k = mdMathIndex(a.characters[i], of: maths) {
+            if start < i { out.append(.text(AttributedString(a[start..<i]))) }
+            out.append(.math(maths[k]))
+            start = next
+        }
+        i = next
+    }
+    if start < a.endIndex { out.append(.text(AttributedString(a[start..<a.endIndex]))) }
+    return out
+}
+
 /// One line of inline Markdown as a Text, lit by `shade`.
 func mdText(_ inline: MdInline, ctx: MdContext, shade: MdShade) -> Text {
     var out = Text(verbatim: "")
     var offset = 0
-    for span in inline.spans {
-        switch span {
-        case .text(let md):
-            var a = mdAttributed(md, style: ctx.style)
+    for piece in mdPieces(inline, style: ctx.style) {
+        switch piece {
+        case .text(var a):
             let plain = String(a.characters)
             let n = plain.utf16.count
             for run in mdToneRuns(offset: offset, length: n, shade: shade) {
@@ -89,7 +112,7 @@ func mdText(_ inline: MdInline, ctx: MdContext, shade: MdShade) -> Text {
             offset += n
         case .math(let tex):
             out = out + mdInlineMath(tex, ctx: ctx)
-            offset += mdPlain(MdInline(spans: [.math(tex)], source: "")).utf16.count
+            offset += mdTexPlain(tex).utf16.count
         }
     }
     return out
