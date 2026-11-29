@@ -2,11 +2,14 @@
 // existed. Search and Read tokens are estimated from tool-result characters (4 per token); Explore tokens are the
 // subagent totals Claude Code records. Edits feed a count of collisions: two chats editing the same file of the
 // same repo within two hours. Reads transcripts only; writes nothing.
-import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { closeSync, openSync, readSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { isAutomated } from '../read/automated';
 import { listTranscripts } from '../read/transcript';
+import { gitRepoOf, type RepoOf } from './repo';
+
+export { gitRepoOf, type RepoOf };
 
 const EDITS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const SEARCH_CMD = /^(?:cd\s+\S+\s*&&\s*)?(grep|rg|find)\s/;
@@ -26,38 +29,6 @@ export type SessionStats = {
   exploreTokens: number;
   edits: Edit[];
 };
-
-export type RepoOf = (file: string) => { key: string; root: string; owner: string } | null;
-
-/** The repo a path is in: key is the absolute git common dir, owner the remote's GitHub owner. No subprocess. */
-export function gitRepoOf(): RepoOf {
-  const cache = new Map<string, ReturnType<RepoOf>>();
-  return (file) => {
-    for (let dir = dirname(resolve(file)); dir !== dirname(dir); dir = dirname(dir)) {
-      if (cache.has(dir)) return cache.get(dir)!;
-      const git = join(dir, '.git');
-      if (!existsSync(git)) continue;
-      let common = git;
-      try {
-        if (statSync(git).isFile()) {
-          const gitdir = resolve(dir, readFileSync(git, 'utf8').match(/gitdir:\s*(.+)/)?.[1]?.trim() ?? '');
-          const c = join(gitdir, 'commondir');
-          common = existsSync(c) ? resolve(gitdir, readFileSync(c, 'utf8').trim()) : gitdir;
-        }
-      } catch {
-        return null;
-      }
-      let owner = 'unknown';
-      try {
-        owner = readFileSync(join(common, 'config'), 'utf8').match(/url\s*=\s*\S*github\.com[:/]([^/\s]+)\//)?.[1] ?? 'unknown';
-      } catch {}
-      const r = { key: common, root: dir, owner };
-      cache.set(dir, r);
-      return r;
-    }
-    return null;
-  };
-}
 
 const resultChars = (content: unknown): number =>
   typeof content === 'string'
