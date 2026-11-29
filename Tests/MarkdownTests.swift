@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import ImageIO
 
 private func fixture(_ name: String) -> String {
     (try? String(contentsOfFile: "Tests/markdown/\(name).md", encoding: .utf8)) ?? ""
@@ -253,4 +255,69 @@ let markdownTests: [TestCase] = [
         }
         expectEqual(mdHighlight("\"unclosed", lang: "js").map(\.text).joined(), "\"unclosed")
     },
+    test("should read a picture from the Mac when its path is absolute or starts with ~/") {
+        let f = mdTempPNG(width: 4, height: 4)
+        expectEqual(mdPictureSource(f.path, base: nil), .file(f))
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if f.path.hasPrefix(home) {
+            expectEqual(mdPictureSource("~" + f.path.dropFirst(home.count), base: nil), .file(f))
+        }
+        let missing = "~/no-such-picture-\(UUID().uuidString).png"
+        expectEqual(mdPictureSource(missing, base: nil), .link(missing))
+    },
+    test("should show a link when the picture's file does not exist") {
+        let src = "/tmp/no-such-\(UUID().uuidString).png"
+        expectEqual(mdPictureSource(src, base: nil), .link(src))
+    },
+    test("should read a relative path against the base folder when one is given") {
+        let f = mdTempPNG(width: 4, height: 4)
+        let base = f.deletingLastPathComponent()
+        expectEqual(mdPictureSource(f.lastPathComponent, base: base), .file(f))
+        expectEqual(mdPictureSource(f.lastPathComponent, base: nil), .link(f.lastPathComponent))
+    },
+    test("should load a web picture unless web pictures are turned off") {
+        let keep = MdSettings.defaults
+        let d = UserDefaults(suiteName: "kit.tests.md")!
+        MdSettings.defaults = d
+        defer { MdSettings.defaults = keep; d.removePersistentDomain(forName: "kit.tests.md") }
+        let u = "https://example.com/cat.jpg"
+        expectEqual(mdPictureSource(u, base: nil), .web(URL(string: u)!))
+        MdSettings.webPictures = false
+        expectEqual(mdPictureSource(u, base: nil), .link(u))
+    },
+    test("should return no thumbnail when the file is not an image") {
+        let f = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("md-\(UUID().uuidString).txt")
+        try? "hello".write(to: f, atomically: true, encoding: .utf8)
+        expect(mdThumbnail(f) == nil)
+        expectEqual(mdPictureSource(f.path, base: nil), .link(f.path))
+    },
+    test("should cap a large picture at 1200 pixels when making its thumbnail") {
+        let f = mdTempPNG(width: 4000, height: 3000)
+        guard let t = mdThumbnail(f), let cg = t.cgImage(forProposedRect: nil, context: nil, hints: nil) else { expect(false, "no thumbnail"); return }
+        expectEqual(max(cg.width, cg.height), 1200)
+    },
+    test("should remember a hidden picture when it is hidden and forget it when shown again") {
+        let keep = MdSettings.defaults
+        let d = UserDefaults(suiteName: "kit.tests.md")!
+        MdSettings.defaults = d
+        defer { MdSettings.defaults = keep; d.removePersistentDomain(forName: "kit.tests.md") }
+        expectEqual(MdHidden.isHidden("a.png"), false)
+        MdHidden.set("a.png", hidden: true)
+        expectEqual(MdHidden.isHidden("a.png"), true)
+        MdHidden.set("a.png", hidden: false)
+        expectEqual(MdHidden.isHidden("a.png"), false)
+    },
 ]
+
+/// A plain PNG of the given size in the temporary folder.
+func mdTempPNG(width: Int, height: Int) -> URL {
+    let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("md-\(width)x\(height)-\(UUID().uuidString).png").standardizedFileURL
+    let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+    CGImageDestinationFinalize(dest)
+    return url
+}

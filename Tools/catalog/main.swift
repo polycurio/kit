@@ -98,6 +98,27 @@ struct MarkdownPage: View {
     }
 }
 
+/// A picture drawn now, shown as a reply would show it, plus one he hid.
+struct MarkdownPictures: View {
+    let file: String = {
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("catalog-picture.png")
+        let img = NSImage(size: NSSize(width: 640, height: 400), flipped: false) { r in
+            NSGradient(starting: .systemTeal, ending: .systemIndigo)?.draw(in: r, angle: 30)
+            return true
+        }
+        if let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) { try? rep.representation(using: .png, properties: [:])?.write(to: url) }
+        let hidden = url.deletingLastPathComponent().appendingPathComponent("catalog-hidden.png")
+        try? FileManager.default.removeItem(at: hidden)
+        try? FileManager.default.copyItem(at: url, to: hidden)
+        MdHidden.set(hidden.path, hidden: true)
+        return url.path
+    }()
+    var body: some View {
+        MarkdownView("A picture from the Mac:\n\n![board](\(file))\n\nOne he hid:\n\n![hidden](\(file.replacingOccurrences(of: "catalog-picture", with: "catalog-hidden")))\n\nA missing one: ![gone](/nope/x.png)", style: .chat)
+            .frame(width: 320, alignment: .leading).padding(20)
+    }
+}
+
 @main struct Catalog {
     @MainActor static func main() {
         NSApplication.shared.setActivationPolicy(.prohibited)
@@ -105,7 +126,8 @@ struct MarkdownPage: View {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let pages: [(String, AnyView)] = [("status-rows", AnyView(StatusRows())), ("controls", AnyView(Controls())), ("glass", AnyView(Glass())),
                                          ("markdown-native-1", AnyView(MarkdownPage(names: Array(mdFixtureNames.prefix(4))))),
-                                         ("markdown-native-2", AnyView(MarkdownPage(names: Array(mdFixtureNames.suffix(4)))))]
+                                         ("markdown-native-2", AnyView(MarkdownPage(names: Array(mdFixtureNames.suffix(4))))),
+                                         ("markdown-pictures", AnyView(MarkdownPictures()))]
         for (name, view) in pages {
             for dark in [false, true] { write(view, dark: dark, "\(dir)/\(name)-\(dark ? "dark" : "light").png") }
         }
