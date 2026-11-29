@@ -13,6 +13,7 @@ bundle() {
   swiftc "${FLAGS[@]}" -parse-as-library -o "$app.tmp/Contents/MacOS/$exe" "$@"
   cp "$plist" "$app.tmp/Contents/Info.plist"
   [[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns "$app.tmp/Contents/Resources/"
+  [[ " $* " == *" Kit/Markdown/"* ]] && md_resources "$app.tmp"
   sign "$app.tmp" "$id"
   rm -rf "$app" && mv "$app.tmp" "$app"
   echo "built $app"
