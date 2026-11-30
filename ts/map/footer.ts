@@ -1,6 +1,7 @@
 // The search footer (metis docs/designs/code-map.md, T4): after a search, one short note on what the matched
 // folders are for, beside the tool result. It reads the paths a search found, finds each one's area in the map and
-// says each area once per chat (and subagent). Anything unexpected means no footer; it never changes the result.
+// says each area once per chat (and subagent). Before those, it names any other live chat that edited a matched
+// file in the last 2 hours (a collision). Anything unexpected means no footer; it never changes the result.
 import { statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { isAutomated } from '../read/automated';
@@ -13,6 +14,8 @@ const MAX_AREAS = 5;
 const MAX_CHARS = 600; // about 150 tokens
 const BUDGET_MS = 40;
 const TTL_MS = 86_400_000;
+const COLLIDE_MS = 2 * 3600_000;
+const MAX_COLLISIONS = 3;
 const FILTERS = new Set(['head', 'tail', 'grep', 'cut', 'sort', 'uniq']);
 const SEPARATORS = new Set(['&&', '||', ';', '&']);
 
@@ -162,16 +165,50 @@ const sourceOf = (a: Area) => {
 };
 
 export type Unknown = { label: string; path: string };
+
+/** Another live chat, as the chat list knows it: what it edited and when. Whoever supplies the list leaves out
+ *  sessions that cannot collide; the footer also skips automated ones by cwd. */
+export type Other = { sessionId: string; name: string; cwd: string; worktree: string | null; purpose: string | null; edits: { path: string; at: number }[] };
+
+const ago = (ms: number) => {
+  const m = Math.max(1, Math.round(ms / 60_000));
+  return m < 60 ? `${m} min ago` : `${Math.round(m / 6) / 10} h ago`;
+};
 const HINT = (u: Unknown[]) => `nothing known yet about ${u.map((x) => x.label).join(', ')}. If you work out what one is for, suggest a one-line note on it to the user.`;
 
 /** The footer as Claude Code PostToolUse output, or '' for none. Shown state lives in memory for a day. Every match
  *  in an area with nothing known is counted in the store (what drafts are made from); `hint` words the one-time
  *  line about those areas. */
-export function createFooter(d: { store: MapStore; home: string; repoOf?: RepoOf; now?: () => number; budgetMs?: number; automated?: (cwd: string) => boolean; hint?: (u: Unknown[]) => string }) {
+export function createFooter(d: { store: MapStore; home: string; repoOf?: RepoOf; now?: () => number; budgetMs?: number; automated?: (cwd: string) => boolean; hint?: (u: Unknown[]) => string; others?: () => Other[] | null }) {
   const repoOf = d.repoOf ?? gitRepoOf();
   const automated = d.automated ?? ((cwd: string) => isAutomated(cwd, d.home));
   const now = d.now ?? Date.now;
-  const shown = new Map<string, { at: number; areas: Set<string>; hinted: boolean }>();
+  const shown = new Map<string, { at: number; areas: Set<string>; hinted: boolean; collided: Map<string, number> }>();
+
+  /** Lines for matched files another live chat edited in the last 2 hours, at most 3. A (file, chat) pair is said
+   *  again only after that chat edits the file again. */
+  function collisions(input: HookInput, files: Map<string, string>, said: Map<string, number>, t: number, over: () => boolean): string[] {
+    const out: { line: string; at: number }[] = [];
+    for (const o of d.others?.() ?? []) {
+      if (o.sessionId === input.session_id || automated(o.cwd)) continue;
+      const last = new Map<string, number>();
+      for (const e of o.edits) {
+        if (over()) return [];
+        if (t - e.at > COLLIDE_MS) continue;
+        const r = repoOf(e.path);
+        const k = r && `${r.key}\0${relative(r.root, e.path)}`;
+        if (k && files.has(k) && e.at > (last.get(k) ?? 0)) last.set(k, e.at);
+      }
+      for (const [k, at] of last) {
+        const pair = `${k}\0${o.sessionId}`;
+        if ((said.get(pair) ?? -1) >= at) continue;
+        said.set(pair, at);
+        const where = o.worktree ? ` in ${basename(o.worktree)}${o.purpose ? ` (${o.purpose})` : ''}` : '';
+        out.push({ line: `- ${files.get(k)} was edited ${ago(t - at)} by the ${o.name} chat${where}`, at });
+      }
+    }
+    return out.sort((a, b) => b.at - a.at).slice(0, MAX_COLLISIONS).map((c) => c.line);
+  }
 
   function footer(input: HookInput): string {
     const start = performance.now();
@@ -180,6 +217,7 @@ export function createFooter(d: { store: MapStore; home: string; repoOf?: RepoOf
     const paths = matchedPaths(input, d.home);
     if (!paths.length) return '';
     const found = new Map<string, { area: Area; root: string; key: string; hits: number }>();
+    const files = new Map<string, string>();
     for (const p of paths) {
       if (over()) return '';
       const r = repoOf(p);
@@ -187,6 +225,7 @@ export function createFooter(d: { store: MapStore; home: string; repoOf?: RepoOf
       let rel = relative(r.root, p);
       if (!rel || rel.startsWith('..')) continue;
       if (kind(p) === 'dir') rel = join(rel, '_');
+      else files.set(`${r.key}\0${rel}`, rel);
       const area = d.store.lookup(r.key, rel);
       if (!area) continue;
       const k = `${r.key}\0${area.area}`;
@@ -198,11 +237,12 @@ export function createFooter(d: { store: MapStore; home: string; repoOf?: RepoOf
     const t = now();
     for (const [k, s] of shown) if (t - s.at > TTL_MS) shown.delete(k);
     const key = `${input.session_id}\0${input.agent_id ?? ''}`;
-    const state = shown.get(key) ?? { at: t, areas: new Set<string>(), hinted: false };
+    const state = shown.get(key) ?? { at: t, areas: new Set<string>(), hinted: false, collided: new Map<string, number>() };
     state.at = t;
     shown.set(key, state);
+    const clash = files.size ? collisions(input, files, state.collided, t, over) : [];
     const fresh = [...found].filter(([k]) => !state.areas.has(k)).sort((a, b) => b[1].hits - a[1].hits).slice(0, MAX_AREAS);
-    if (!fresh.length) return '';
+    if (!fresh.length && !clash.length) return '';
     const roots = new Set([...found.values()].map((f) => f.root));
     const label = (f: { area: Area; root: string }) => (roots.size > 1 ? `${basename(f.root)}/${f.area.area}` : f.area.area);
     const lines: string[] = [];
@@ -217,8 +257,12 @@ export function createFooter(d: { store: MapStore; home: string; repoOf?: RepoOf
       state.hinted = true;
       lines.push(`- ${(d.hint ?? HINT)(unknown)}`);
     }
-    if (!lines.length) return '';
-    let text = `Code map, what the matched folders are for:\n${lines.join('\n')}`;
+    if (!lines.length && !clash.length) return '';
+    const parts = [
+      ...(clash.length ? [`Other live chats edited matched files in the last 2 hours:\n${clash.join('\n')}`] : []),
+      ...(lines.length ? [`Code map, what the matched folders are for:\n${lines.join('\n')}`] : []),
+    ];
+    let text = parts.join('\n');
     if (text.length > MAX_CHARS) text = `${text.slice(0, MAX_CHARS - 1)}…`;
     return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } });
   }
