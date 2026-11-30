@@ -152,16 +152,28 @@ export type Git = {
   diff(root: string, from: string, to: string): string[] | null;
 };
 
-const run = (args: string[]): string[] | null => {
-  const r = Bun.spawnSync(['git', ...args], { stdout: 'pipe', stderr: 'ignore' });
-  return r.exitCode === 0 ? r.stdout.toString().split('\0').filter(Boolean) : null;
-};
-export const git: Git = {
-  files: (root) => run(['-C', root, 'ls-files', '-z']),
-  diff: (root, from, to) => run(['-C', root, 'diff', '--name-only', '-z', from, to]),
-};
+/** A Git whose answers may come later. */
+export type AsyncGit = { [K in keyof Git]: (...a: Parameters<Git[K]>) => ReturnType<Git[K]> | Promise<ReturnType<Git[K]>> };
 
-export type RefreshOptions = { adrDirs?: string[]; skillDirs?: string[]; home?: string; git?: Git };
+const FILES = (root: string) => ['-C', root, 'ls-files', '-z'];
+const DIFF = (root: string, from: string, to: string) => ['-C', root, 'diff', '--name-only', '-z', from, to];
+const lines = (code: number | null, out: string) => (code === 0 ? out.split('\0').filter(Boolean) : null);
+const run = (args: string[]) => {
+  const r = Bun.spawnSync(['git', ...args], { stdout: 'pipe', stderr: 'ignore' });
+  return lines(r.exitCode, r.stdout.toString());
+};
+const runAsync = async (args: string[]) => {
+  const p = Bun.spawn(['git', ...args], { stdout: 'pipe', stderr: 'ignore' });
+  const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+  return lines(code, out);
+};
+export const git: Git = { files: (root) => run(FILES(root)), diff: (root, from, to) => run(DIFF(root, from, to)) };
+/** The same answers without holding the thread while git runs (metis P-030: an idle job shares a thread with the
+ *  search footer, and `git ls-files` took up to 590 ms on a busy Mac). */
+export const gitAsync: AsyncGit = { files: (root) => runAsync(FILES(root)), diff: (root, from, to) => runAsync(DIFF(root, from, to)) };
+
+/** `files`: the worktree's tracked files when the caller has listed them already. */
+export type RefreshOptions = { adrDirs?: string[]; skillDirs?: string[]; home?: string; git?: Git; files?: string[] | null };
 
 /** Re-derives the areas holding the changed paths (all of them with `full`), and writes them in one transaction.
  *  A changed ADR re-derives every area any ADR or skill names. Returns how many areas were looked at. */
@@ -170,7 +182,7 @@ export function refresh(store: MapStore, repo: string, root: string, changed: st
   const adrDirs = o.adrDirs ?? ADR_DIRS;
   const areas = new Set<string>();
   if (changed === 'full') {
-    for (const f of (o.git ?? git).files(root) ?? []) for (const d of ancestors(f).slice(1)) areas.add(d);
+    for (const f of (o.files !== undefined ? o.files : (o.git ?? git).files(root)) ?? []) for (const d of ancestors(f).slice(1)) areas.add(d);
     for (const d of index.keys()) areas.add(d);
     for (const d of store.areas(repo)) areas.add(d);
   } else {

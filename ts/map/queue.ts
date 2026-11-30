@@ -2,7 +2,7 @@
 // renames the file, so lines appended meanwhile start a new one, then re-derives what each line names.
 import { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { git, refresh, type RefreshOptions } from './purpose';
+import { gitAsync, refresh, type AsyncGit, type RefreshOptions } from './purpose';
 import { gitRepoOf, type RepoOf } from './repo';
 import type { MapStore } from './store';
 
@@ -60,9 +60,11 @@ const back = (g: Group): QueueLine[] => [
 ];
 
 /** The idle job that drains the queue: one worktree at a time, stopping between worktrees when he comes back. What
- *  is left goes back to the drain file for the next step. A range git cannot diff refreshes the whole worktree. */
-export function refreshJob(d: { store: MapStore; queue: string; repoOf?: RepoOf } & RefreshOptions) {
+ *  is left goes back to the drain file for the next step. A range git cannot diff refreshes the whole worktree. Git
+ *  runs without holding the thread. */
+export function refreshJob(d: { store: MapStore; queue: string; repoOf?: RepoOf; git?: AsyncGit } & Omit<RefreshOptions, 'git' | 'files'>) {
   const repoOf = d.repoOf ?? gitRepoOf();
+  const ops = d.git ?? gitAsync;
   const draining = `${d.queue}.draining`;
   return {
     name: 'code-map',
@@ -80,12 +82,13 @@ export function refreshJob(d: { store: MapStore; queue: string; repoOf?: RepoOf 
         let changed: string[] | 'full' = g.full ? 'full' : [...g.paths];
         for (const [from, to] of g.ranges) {
           if (changed === 'full') break;
-          const files = (d.git ?? git).diff(g.root, from, to);
+          const files = await ops.diff(g.root, from, to);
           if (files) changed.push(...files);
           else changed = 'full';
         }
         try {
-          refresh(d.store, repo.key, g.root, changed, d);
+          const files = changed === 'full' ? await ops.files(g.root) : undefined;
+          refresh(d.store, repo.key, g.root, changed, { adrDirs: d.adrDirs, skillDirs: d.skillDirs, home: d.home, files });
         } catch (e) {
           console.error(`code-map refresh of ${g.root} failed:`, (e as Error).message);
         }

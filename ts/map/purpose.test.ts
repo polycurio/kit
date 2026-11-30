@@ -121,3 +121,10 @@ test('should keep notes when a refresh rewrites purposes', () => {
   refresh(w.map, 'r', w.root, 'full', { git: w.git });
   expect(w.map.lookup('r', 'a/x.ts')?.note?.text).toBe('his note');
 });
+
+test('should use the files the caller listed for a full refresh instead of asking git', () => {
+  const w = worktree({ 'a/README.md': '# A\n\nOne.', 'b/README.md': '# B\n\nTwo.' });
+  const asked: string[] = [];
+  refresh(w.map, 'r', w.root, 'full', { git: { files: (r) => (asked.push(r), []), diff: () => null }, files: ['a/README.md'] });
+  expect([asked, w.map.areas('r')]).toEqual([[], ['a']]);
+});

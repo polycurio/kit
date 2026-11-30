@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Git } from './purpose';
+import { git, gitAsync, type Git } from './purpose';
 import { enqueue, refreshJob, take } from './queue';
 import type { RepoOf } from './repo';
 import { openMap } from './store';
@@ -86,4 +86,44 @@ test('should skip a worktree that is not in a git repo', async () => {
   const s = setup({});
   enqueue(s.queue, { root: '/not/a/repo', full: true });
   expect(await s.job.step(go)).toBe(false);
+});
+
+test('should let other work run while git lists a worktree for a full refresh', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'kit-queue-'));
+  const root = join(base, 'wt');
+  mkdirSync(join(root, 'a'), { recursive: true });
+  writeFileSync(join(root, 'a/README.md'), '# A\n\nOne.');
+  const map = openMap(join(base, 'map.db'));
+  let release: (files: string[]) => void = () => {};
+  const job = refreshJob({ store: map, queue: join(base, 'queue'), repoOf: () => ({ key: 'repo', root, owner: 'acme' }),
+    git: { files: () => new Promise<string[]>((r) => (release = r)), diff: () => null } });
+  enqueue(join(base, 'queue'), { root, full: true });
+  const done = job.step(go);
+  let ran = false;
+  setTimeout(() => (ran = true), 0);
+  await Bun.sleep(5);
+  expect([ran, map.areas('repo')]).toEqual([true, []]);
+  release(['a/README.md']);
+  expect(await done).toBe(false);
+  expect(map.areas('repo')).toEqual(['a']);
+});
+
+test('should list and diff a real repo the same way with or without holding the thread', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kit-git-'));
+  const sh = (...a: string[]) => Bun.spawnSync(['git', '-C', root, ...a], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().trim();
+  sh('init', '-q');
+  mkdirSync(join(root, 'a'));
+  writeFileSync(join(root, 'a/x.ts'), '1');
+  sh('add', '.');
+  sh('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one');
+  const h1 = sh('rev-parse', 'HEAD');
+  writeFileSync(join(root, 'b.ts'), '2');
+  sh('add', '.');
+  sh('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'two');
+  const h2 = sh('rev-parse', 'HEAD');
+  expect(await gitAsync.files(root)).toEqual(['a/x.ts', 'b.ts']);
+  expect(await gitAsync.files(root)).toEqual(git.files(root));
+  expect(await gitAsync.diff(root, h1, h2)).toEqual(['b.ts']);
+  expect(await gitAsync.diff(root, 'nope', h2)).toBeNull();
+  expect(await gitAsync.files(join(tmpdir(), 'kit-no-repo-here'))).toBeNull();
 });
