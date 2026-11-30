@@ -191,19 +191,22 @@ export function createFooter(d: { store: MapStore; home: string; repoOf?: RepoOf
     const out: { line: string; at: number }[] = [];
     for (const o of d.others?.() ?? []) {
       if (o.sessionId === input.session_id || automated(o.cwd)) continue;
-      const last = new Map<string, number>();
+      const last = new Map<string, { at: number; root: string }>();
       for (const e of o.edits) {
         if (over()) return [];
         if (t - e.at > COLLIDE_MS) continue;
         const r = repoOf(e.path);
         const k = r && `${r.key}\0${relative(r.root, e.path)}`;
-        if (k && files.has(k) && e.at > (last.get(k) ?? 0)) last.set(k, e.at);
+        if (k && files.has(k) && e.at > (last.get(k)?.at ?? 0)) last.set(k, { at: e.at, root: r.root });
       }
-      for (const [k, at] of last) {
+      for (const [k, { at, root }] of last) {
         const pair = `${k}\0${o.sessionId}`;
         if ((said.get(pair) ?? -1) >= at) continue;
         said.set(pair, at);
-        const where = o.worktree ? ` in ${basename(o.worktree)}${o.purpose ? ` (${o.purpose})` : ''}` : '';
+        // The worktree the edit was made in, which can differ from the one the chat started in; the purpose is the
+        // chat's worktree's, so it is said only when they are the same.
+        const purpose = root === o.worktree && o.purpose ? ` (${o.purpose})` : '';
+        const where = o.worktree ? ` in ${basename(root)}${purpose}` : '';
         out.push({ line: `- ${files.get(k)} was edited ${ago(t - at)} by the ${o.name} chat${where}`, at });
       }
     }

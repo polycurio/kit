@@ -93,3 +93,9 @@ test('should give the usual footer when the chat list is not there yet or fails'
   const broken = createFooter({ store: openMap(':memory:'), home: '/h', repoOf: () => null, others: () => { throw new Error('down'); } });
   expect(broken(grep(w.root, 'apps/bar/a.swift:1:x'))).toBe('');
 });
+
+test('should name the worktree the edit was made in when the chat started in another one', () => {
+  const w = world([]);
+  w.list.others = [other({ worktree: w.root, purpose: 'main checkout', edits: [{ path: join(w.wt, 'src/z.ts'), at: w.at(60_000) }] })];
+  expect(context(w.footer(grep(w.root, 'src/z.ts:1:x')))).toContain('- src/z.ts was edited 1 min ago by the metis-fc chat in repo-wt-b\n');
+});
