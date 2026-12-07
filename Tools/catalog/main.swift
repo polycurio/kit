@@ -68,7 +68,7 @@ struct Glass: View {
             Text("glassCapsule(), glassCapsule(tint:)").note()
             HStack {
                 Label("Moved 3 items to the Trash", systemImage: "checkmark.circle").padding(.horizontal, 16).padding(.vertical, 10).glassCapsule()
-                Text("Tinted").padding(.horizontal, 16).padding(.vertical, 10).glassCapsule(tint: .accentColor)
+                Text("Tinted").padding(.horizontal, 16).padding(.vertical, 10).glassCapsule(tint: Color.accentColor.opacity(0.25))
             }
             Text("glassButton(), glassButton(prominent: true)").note()
             HStack { Button("Not Now") {}.glassButton(); Button("Continue") {}.glassButton(prominent: true) }
