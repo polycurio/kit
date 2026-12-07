@@ -54,7 +54,7 @@ with the next kit update and no app's `build.sh` changes.
 | `children` / slots | `@ViewBuilder` arguments |
 | CSS variables, a theme provider | `Tokens`: `Tokens.app` set once at launch, `.tokens { $0.ok = .mint }` for one part of a window |
 | a style variant / render prop | `.statusRowStyle(.iconLeading)`; an app makes its own with `StatusRowStyle { row in … }` |
-| a utility class | a view modifier: `.note()` (small grey text), `.pageFrame()`, `.glassPanel()`, `.glassSurface(shape)`, `.glassCapsule(tint:)`, `.glassButton()` |
+| a utility class | a view modifier: `.note()` (small grey text), `.pageFrame()`, `.glassPanel()`, `.glassSurface(shape)`, `.glassCapsule(tint:)`, `.glassShape(shape, tint:)`, `.glassButton()` |
 | wrapping a library component | an app view that builds the kit's with its own settings (Mneme's `HotkeyRecorder`) |
 | extending a type | `extension Tokens { var cardRadius: CGFloat { panelRadius - 4 } }`, in the app's own files |
 

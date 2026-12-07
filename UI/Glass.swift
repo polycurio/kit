@@ -17,11 +17,16 @@ extension View {
     }
 
     /// A glass capsule that answers the pointer, optionally tinted.
-    @ViewBuilder func glassCapsule(tint: Color? = nil) -> some View {
+    func glassCapsule(tint: Color? = nil) -> some View {
+        glassShape(Capsule(), tint: tint)
+    }
+
+    /// Glass in any shape that answers the pointer, optionally tinted: a capsule that grew taller, a card.
+    @ViewBuilder func glassShape<S: Shape>(_ shape: S, tint: Color? = nil) -> some View {
         if #available(macOS 26.0, *) {
-            self.glassEffect(tint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: Capsule())
+            self.glassEffect(tint.map { .regular.tint($0).interactive() } ?? .regular.interactive(), in: shape)
         } else {
-            self.background(tint.map { AnyShapeStyle($0.opacity(0.35)) } ?? AnyShapeStyle(.regularMaterial), in: Capsule())
+            self.background(tint.map { AnyShapeStyle($0.opacity(0.35)) } ?? AnyShapeStyle(.regularMaterial), in: shape)
         }
     }
 
