@@ -44,4 +44,38 @@ let coreTests: [TestCase] = [
         expectEqual(try db.scalarInt("SELECT count(*) FROM t"), 0)
         try? FileManager.default.removeItem(at: dir)
     },
+    test("should refuse to write when the database is opened read only") {
+        let dir = scratch()
+        let path = dir.appendingPathComponent("t.sqlite").path
+        let writer = try Database(path: path)
+        try writer.exec("CREATE TABLE t (n INTEGER)")
+        try writer.run("INSERT INTO t VALUES (1)")
+        let reader = try Database(path: path, readOnly: true)
+        var seen: [Int] = []
+        try reader.query("SELECT n FROM t") { seen.append($0.int(0)) }
+        expectEqual(seen, [1])
+        var threw = false
+        do { try reader.run("INSERT INTO t VALUES (2)") } catch { threw = true }
+        expect(threw, "insert on a read-only connection must throw")
+        try? FileManager.default.removeItem(at: dir)
+    },
+    test("should fail to open a missing file and create nothing when read only") {
+        let dir = scratch()
+        let path = dir.appendingPathComponent("missing.sqlite").path
+        var threw = false
+        do { _ = try Database(path: path, readOnly: true) } catch { threw = true }
+        expect(threw, "opening a missing file read-only must throw")
+        expect(!FileManager.default.fileExists(atPath: path), "no file may be created")
+        try? FileManager.default.removeItem(at: dir)
+    },
+    test("should read rows another connection wrote in WAL mode when read only") {
+        let dir = scratch()
+        let path = dir.appendingPathComponent("t.sqlite").path
+        let writer = try Database(path: path)
+        try writer.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE t (n INTEGER)")
+        try writer.run("INSERT INTO t VALUES (7)")
+        let reader = try Database(path: path, readOnly: true)
+        expectEqual(try reader.scalarInt("SELECT n FROM t"), 7)
+        try? FileManager.default.removeItem(at: dir)
+    },
 ]

@@ -6,7 +6,7 @@ compiles the kit files it needs together with its own, into one module.
 
 | Folder | What | Imports |
 |---|---|---|
-| `Core/` | `SQLite.swift` (a small SQLite wrapper), `KeyCombo.swift` (a shortcut, how it reads, `KeyCombo(event:)`), `Numbers.swift` (`stepped`, `nudge`), `Update.swift` (release manifest, signature and version checks, `UpdateApp`, `UpdatePref`), `Placement.swift` (`centred`: a window in the middle of a screen) | Foundation, SQLite3, Carbon, CryptoKit |
+| `Core/` | `SQLite.swift` (a small SQLite wrapper; `Database(path:readOnly:)` for reading another app's store), `KeyCombo.swift` (a shortcut, how it reads, `KeyCombo(event:)`), `Numbers.swift` (`stepped`, `nudge`), `Update.swift` (release manifest, signature and version checks, `UpdateApp`, `UpdatePref`), `Placement.swift` (`centred`: a window in the middle of a screen) | Foundation, SQLite3, Carbon, CryptoKit |
 | `App/` | `Hotkey.swift` (system-wide shortcut), `Updater.swift` (checks, downloads, verifies and installs updates), `UpdatesSection.swift` (the Settings section), `Windows.swift` (`centreOnPointerScreen`, `SettingsKey.watch` for ⌘, in an accessory app), `Log.swift` (`Log.say` to ~/Library/Logs/<App>/, off the main thread) | AppKit, SwiftUI |
 | `UI/` | the UI library (below) | SwiftUI, AppKit, ServiceManagement |
 | `Testing/` | `Harness.swift`, the plain test runner every app's tests use | Foundation |

@@ -34,9 +34,10 @@ public final class Database {
     let handle: OpaquePointer
     private var cache: [String: OpaquePointer] = [:]
 
-    public init(path: String, busyTimeoutMs: Int32 = 3_000) throws {
+    public init(path: String, busyTimeoutMs: Int32 = 3_000, readOnly: Bool = false) throws {
         var h: OpaquePointer?
-        guard sqlite3_open_v2(path, &h, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK, let h else {
+        let flags = readOnly ? SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
+        guard sqlite3_open_v2(path, &h, flags, nil) == SQLITE_OK, let h else {
             if let h { sqlite3_close(h) }
             throw DBError.sqlite("cannot open \(path)", code: SQLITE_CANTOPEN)
         }
