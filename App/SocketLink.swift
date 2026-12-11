@@ -88,8 +88,8 @@ final class SocketLink {
         task?.send(.string(String(decoding: data, as: UTF8.self))) { _ in }
     }
 
-    /// One request; throws `.offline` when not connected, `.timeout` after 5 s, `.remote(message)` on an error reply.
-    func request<T: Decodable>(_ type: String, _ params: [String: Any] = [:], as: T.Type) async throws -> T {
+    /// One request; throws `.offline` when not connected, `.timeout` after `timeout` seconds (5 unless a slow answer is expected), `.remote(message)` on an error reply.
+    func request<T: Decodable>(_ type: String, _ params: [String: Any] = [:], timeout: TimeInterval = 5, as: T.Type) async throws -> T {
         guard online, task != nil else { throw SocketLinkError.offline }
         let id = UUID().uuidString
         var obj = params
@@ -99,7 +99,7 @@ final class SocketLink {
         let reply: Data = try await withCheckedThrowingContinuation { c in
             pending[id] = c
             send(body)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
                 self?.pending.removeValue(forKey: id)?.resume(throwing: SocketLinkError.timeout)
             }
         }
