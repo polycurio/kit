@@ -193,6 +193,24 @@ let markdownTests: [TestCase] = [
         expectEqual(w.count, 3)
         expect(w.allSatisfy { $0 > 0 && $0 < 30 }, "\(w)")
     },
+    test("should split a table cell into points when it is written (a) … (b) …") {
+        guard let p = mdPoints(mdInline("Two causes: (a) The reader stores `cost (x)` lines. (b) Amounts are 100,000 times too big.")) else { expect(false); return }
+        expectEqual(p.lead?.source, "Two causes:")
+        expectEqual(p.points.map(\.marker), ["(a)", "(b)"])
+        expectEqual(p.points.map(\.text.source), ["The reader stores `cost (x)` lines.", "Amounts are 100,000 times too big."])
+    },
+    test("should split numbered points with no words before them when a cell starts with (1)") {
+        let p = mdPoints(mdInline("(1) parse (2) check (3) print"))
+        expect(p?.lead == nil)
+        expectEqual(p?.points.map(\.marker) ?? [], ["(1)", "(2)", "(3)"])
+    },
+    test("should leave a cell whole when it has one marker, markers out of order or brackets that are not points") {
+        expect(mdPoints(mdInline("only (a) one")) == nil)
+        expect(mdPoints(mdInline("(b) then (a)")) == nil)
+        expect(mdPoints(mdInline("call f(a) and g(b)")) == nil)
+        expect(mdPoints(mdInline("`(a) x (b) y`")) == nil)
+        expect(mdPoints(mdInline("no brackets")) == nil)
+    },
     test("should read a cell's words without their marks when measuring it") {
         guard case .table(_, _, let rows) = parseMarkdown("a | b\n--|--\n**bold** and `code` | 2").first else { expect(false); return }
         expectEqual(mdPlain(rows[0][0], style: .chat), "bold and code")

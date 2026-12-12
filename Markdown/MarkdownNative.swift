@@ -224,6 +224,41 @@ struct MdList: View {
     }
 }
 
+/// A table cell written as points, "(a) one. (b) two." or "(1) … (2) …": the words before the first point, then each
+/// point's marker and words. Only markers in order from (a) or (1), at least two, outside code; anything else is nil.
+func mdPoints(_ cell: MdInline) -> (lead: MdInline?, points: [(marker: String, text: MdInline)])? {
+    let s = cell.source
+    guard s.contains("(") else { return nil }
+    let chars = Array(s)
+    var marks: [(at: Int, end: Int, marker: String)] = []
+    var letters: Bool?
+    var inCode = false
+    var i = 0
+    while i < chars.count {
+        let ch = chars[i]
+        if ch == "`" { inCode.toggle(); i += 1; continue }
+        if !inCode, ch == "(", i == 0 || chars[i - 1].isWhitespace, let close = chars[i...].prefix(5).firstIndex(of: ")") {
+            let inner = String(chars[i + 1..<close])
+            let kind = letters ?? (inner == "a" ? true : inner == "1" ? false : nil)
+            let next = kind.map { $0 ? String(UnicodeScalar(UInt8(97 + marks.count))) : String(marks.count + 1) }
+            if let kind, marks.count < 26, inner == next {
+                letters = kind
+                marks.append((i, close + 1, "(" + inner + ")"))
+                i = close + 1
+                continue
+            }
+        }
+        i += 1
+    }
+    guard marks.count >= 2 else { return nil }
+    func piece(_ a: Int, _ b: Int) -> String { String(chars[a..<b]).trimmingCharacters(in: .whitespaces) }
+    let lead = piece(0, marks[0].at)
+    let points = marks.indices.map { k in
+        (marker: marks[k].marker, text: mdInline(piece(marks[k].end, k + 1 < marks.count ? marks[k + 1].at : chars.count)))
+    }
+    return (lead.isEmpty ? nil : mdInline(lead), points)
+}
+
 /// A cell's words without their marks, for measuring.
 func mdPlain(_ inline: MdInline, style: MdStyle) -> String {
     mdPieces(inline, style: style).map { p -> String in
@@ -287,9 +322,24 @@ struct MdTable: View {
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 
+    @ViewBuilder private func cellText(_ v: MdInline) -> some View {
+        if let p = mdPoints(v) {
+            VStack(alignment: .leading, spacing: ctx.style.size * 0.35) {
+                if let lead = p.lead { mdText(lead, ctx: ctx, shade: .full).fixedSize(horizontal: false, vertical: true) }
+                ForEach(p.points.indices, id: \.self) { k in
+                    HStack(alignment: .firstTextBaseline, spacing: ctx.style.size * 0.35) {
+                        Text(p.points[k].marker).foregroundStyle(.secondary)
+                        mdText(p.points[k].text, ctx: ctx, shade: .full).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        } else {
+            mdText(v, ctx: ctx, shade: .full).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private func cell(_ v: MdInline, _ c: Int, _ widths: [CGFloat]) -> some View {
-        mdText(v, ctx: ctx, shade: .full)
-            .fixedSize(horizontal: false, vertical: true)
+        cellText(v)
             .frame(width: c < widths.count ? widths[c] : nil, alignment: Alignment(horizontal: alignment(c), vertical: .top))
             .frame(maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, ctx.style.size * 0.7)
