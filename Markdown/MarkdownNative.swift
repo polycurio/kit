@@ -224,6 +224,29 @@ struct MdList: View {
     }
 }
 
+/// A cell's words without their marks, for measuring.
+func mdPlain(_ inline: MdInline, style: MdStyle) -> String {
+    mdPieces(inline, style: style).map { p -> String in
+        switch p {
+        case .text(let a): return String(a.characters)
+        case .math(let tex): return tex
+        }
+    }.joined()
+}
+
+/// Each column as wide as its widest cell on one line, but at most `cap`: short columns stay tight, a long one wraps,
+/// and a table with more than the page holds scrolls sideways instead of squeezing every column to the same width.
+func mdColumnWidths(header: [String], rows: [[String]], size: CGFloat, cap: CGFloat) -> [CGFloat] {
+    let regular = NSFont.systemFont(ofSize: size), bold = NSFont.systemFont(ofSize: size, weight: .semibold)
+    func width(_ s: String, _ font: NSFont) -> CGFloat {
+        s.split(separator: "\n").map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+    }
+    return header.indices.map { c in
+        let widest = max(width(header[c], bold), rows.map { c < $0.count ? width($0[c], regular) : 0 }.max() ?? 0)
+        return min(cap, (widest * 1.04 + 2).rounded(.up))
+    }
+}
+
 struct MdTable: View {
     let header: [MdInline]
     let align: [MdAlign]
@@ -240,29 +263,35 @@ struct MdTable: View {
 
     var body: some View {
         let s = ctx.style
-        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+        let widths = mdColumnWidths(header: header.map { mdPlain($0, style: s) }, rows: rows.map { $0.map { mdPlain($0, style: s) } },
+                                    size: s.size, cap: s.size * 26)
+        ScrollView(.horizontal, showsIndicators: true) {
+            Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(Array(header.enumerated()), id: \.offset) { c, h in
-                        cell(h, c).fontWeight(.semibold).gridColumnAlignment(alignment(c))
+                        cell(h, c, widths).fontWeight(.semibold).gridColumnAlignment(alignment(c))
                     }
                 }
                 .background(s.codeBackground.opacity(0.6))
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     Rectangle().fill(s.tableLine).frame(height: 1).gridCellUnsizedAxes(.horizontal)
                     GridRow {
-                        ForEach(Array(row.enumerated()), id: \.offset) { c, v in cell(v, c) }
+                        ForEach(Array(row.enumerated()), id: \.offset) { c, v in cell(v, c, widths) }
                     }
                 }
             }
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(s.tableLine))
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .fixedSize(horizontal: false, vertical: true)
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(s.tableLine))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .fixedSize()
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 
-    private func cell(_ v: MdInline, _ c: Int) -> some View {
+    private func cell(_ v: MdInline, _ c: Int, _ widths: [CGFloat]) -> some View {
         mdText(v, ctx: ctx, shade: .full)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment(c), vertical: .center))
+            .frame(width: c < widths.count ? widths[c] : nil, alignment: Alignment(horizontal: alignment(c), vertical: .top))
+            .frame(maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, ctx.style.size * 0.7)
             .padding(.vertical, ctx.style.size * 0.35)
     }

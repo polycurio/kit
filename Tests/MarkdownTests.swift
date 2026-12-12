@@ -176,6 +176,27 @@ let markdownTests: [TestCase] = [
         expectEqual(m.locate(NSRange(location: 0, length: 7))?.block, 0)
         expectEqual(m.locate(NSRange(location: 99, length: 1))?.block, nil)
     },
+    test("should size each table column to its widest cell when every cell fits under the cap") {
+        let w = mdColumnWidths(header: ["Id", "Name"], rows: [["1", "A much longer name"], ["22", "B"]], size: 13, cap: 340)
+        expectEqual(w.count, 2)
+        expect(w[0] < 40, "\(w)")
+        expect(w[1] > w[0] * 2 && w[1] < 340, "\(w)")
+    },
+    test("should cap a column at the given width when a cell is a long sentence") {
+        let long = String(repeating: "word ", count: 80)
+        let w = mdColumnWidths(header: ["Cause", "Fix"], rows: [[long, "ok"]], size: 13, cap: 340)
+        expectEqual(w[0], 340)
+        expect(w[1] < 60, "\(w)")
+    },
+    test("should measure a short row's missing cells as empty when a row has fewer cells than the header") {
+        let w = mdColumnWidths(header: ["a", "b", "c"], rows: [["1"]], size: 13, cap: 340)
+        expectEqual(w.count, 3)
+        expect(w.allSatisfy { $0 > 0 && $0 < 30 }, "\(w)")
+    },
+    test("should read a cell's words without their marks when measuring it") {
+        guard case .table(_, _, let rows) = parseMarkdown("a | b\n--|--\n**bold** and `code` | 2").first else { expect(false); return }
+        expectEqual(mdPlain(rows[0][0], style: .chat), "bold and code")
+    },
     test("should skip tables and maths when building what the voice reads") {
         let m = mdSpeech(parseMarkdown("Here:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n$$\nx^2\n$$\n\n# Done"))
         expectEqual(m.text, "Here:\nDone")
