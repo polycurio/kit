@@ -176,6 +176,45 @@ let markdownTests: [TestCase] = [
         expectEqual(m.locate(NSRange(location: 0, length: 7))?.block, 0)
         expectEqual(m.locate(NSRange(location: 99, length: 1))?.block, nil)
     },
+    test("should size each table column to its widest cell when every cell fits under the cap") {
+        let w = mdColumnWidths(header: ["Id", "Name"], rows: [["1", "A much longer name"], ["22", "B"]], size: 13, cap: 340)
+        expectEqual(w.count, 2)
+        expect(w[0] < 40, "\(w)")
+        expect(w[1] > w[0] * 2 && w[1] < 340, "\(w)")
+    },
+    test("should cap a column at the given width when a cell is a long sentence") {
+        let long = String(repeating: "word ", count: 80)
+        let w = mdColumnWidths(header: ["Cause", "Fix"], rows: [[long, "ok"]], size: 13, cap: 340)
+        expectEqual(w[0], 340)
+        expect(w[1] < 60, "\(w)")
+    },
+    test("should measure a short row's missing cells as empty when a row has fewer cells than the header") {
+        let w = mdColumnWidths(header: ["a", "b", "c"], rows: [["1"]], size: 13, cap: 340)
+        expectEqual(w.count, 3)
+        expect(w.allSatisfy { $0 > 0 && $0 < 30 }, "\(w)")
+    },
+    test("should split a table cell into points when it is written (a) … (b) …") {
+        guard let p = mdPoints(mdInline("Two causes: (a) The reader stores `cost (x)` lines. (b) Amounts are 100,000 times too big.")) else { expect(false); return }
+        expectEqual(p.lead?.source, "Two causes:")
+        expectEqual(p.points.map(\.marker), ["(a)", "(b)"])
+        expectEqual(p.points.map(\.text.source), ["The reader stores `cost (x)` lines.", "Amounts are 100,000 times too big."])
+    },
+    test("should split numbered points with no words before them when a cell starts with (1)") {
+        let p = mdPoints(mdInline("(1) parse (2) check (3) print"))
+        expect(p?.lead == nil)
+        expectEqual(p?.points.map(\.marker) ?? [], ["(1)", "(2)", "(3)"])
+    },
+    test("should leave a cell whole when it has one marker, markers out of order or brackets that are not points") {
+        expect(mdPoints(mdInline("only (a) one")) == nil)
+        expect(mdPoints(mdInline("(b) then (a)")) == nil)
+        expect(mdPoints(mdInline("call f(a) and g(b)")) == nil)
+        expect(mdPoints(mdInline("`(a) x (b) y`")) == nil)
+        expect(mdPoints(mdInline("no brackets")) == nil)
+    },
+    test("should read a cell's words without their marks when measuring it") {
+        guard case .table(_, _, let rows) = parseMarkdown("a | b\n--|--\n**bold** and `code` | 2").first else { expect(false); return }
+        expectEqual(mdPlain(rows[0][0], style: .chat), "bold and code")
+    },
     test("should skip tables and maths when building what the voice reads") {
         let m = mdSpeech(parseMarkdown("Here:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n$$\nx^2\n$$\n\n# Done"))
         expectEqual(m.text, "Here:\nDone")

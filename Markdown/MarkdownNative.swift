@@ -224,6 +224,64 @@ struct MdList: View {
     }
 }
 
+/// A table cell written as points, "(a) one. (b) two." or "(1) … (2) …": the words before the first point, then each
+/// point's marker and words. Only markers in order from (a) or (1), at least two, outside code; anything else is nil.
+func mdPoints(_ cell: MdInline) -> (lead: MdInline?, points: [(marker: String, text: MdInline)])? {
+    let s = cell.source
+    guard s.contains("(") else { return nil }
+    let chars = Array(s)
+    var marks: [(at: Int, end: Int, marker: String)] = []
+    var letters: Bool?
+    var inCode = false
+    var i = 0
+    while i < chars.count {
+        let ch = chars[i]
+        if ch == "`" { inCode.toggle(); i += 1; continue }
+        if !inCode, ch == "(", i == 0 || chars[i - 1].isWhitespace, let close = chars[i...].prefix(5).firstIndex(of: ")") {
+            let inner = String(chars[i + 1..<close])
+            let kind = letters ?? (inner == "a" ? true : inner == "1" ? false : nil)
+            let next = kind.map { $0 ? String(UnicodeScalar(UInt8(97 + marks.count))) : String(marks.count + 1) }
+            if let kind, marks.count < 26, inner == next {
+                letters = kind
+                marks.append((i, close + 1, "(" + inner + ")"))
+                i = close + 1
+                continue
+            }
+        }
+        i += 1
+    }
+    guard marks.count >= 2 else { return nil }
+    func piece(_ a: Int, _ b: Int) -> String { String(chars[a..<b]).trimmingCharacters(in: .whitespaces) }
+    let lead = piece(0, marks[0].at)
+    let points = marks.indices.map { k in
+        (marker: marks[k].marker, text: mdInline(piece(marks[k].end, k + 1 < marks.count ? marks[k + 1].at : chars.count)))
+    }
+    return (lead.isEmpty ? nil : mdInline(lead), points)
+}
+
+/// A cell's words without their marks, for measuring.
+func mdPlain(_ inline: MdInline, style: MdStyle) -> String {
+    mdPieces(inline, style: style).map { p -> String in
+        switch p {
+        case .text(let a): return String(a.characters)
+        case .math(let tex): return tex
+        }
+    }.joined()
+}
+
+/// Each column as wide as its widest cell on one line, but at most `cap`: short columns stay tight, a long one wraps,
+/// and a table with more than the page holds scrolls sideways instead of squeezing every column to the same width.
+func mdColumnWidths(header: [String], rows: [[String]], size: CGFloat, cap: CGFloat) -> [CGFloat] {
+    let regular = NSFont.systemFont(ofSize: size), bold = NSFont.systemFont(ofSize: size, weight: .semibold)
+    func width(_ s: String, _ font: NSFont) -> CGFloat {
+        s.split(separator: "\n").map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+    }
+    return header.indices.map { c in
+        let widest = max(width(header[c], bold), rows.map { c < $0.count ? width($0[c], regular) : 0 }.max() ?? 0)
+        return min(cap, (widest * 1.04 + 2).rounded(.up))
+    }
+}
+
 struct MdTable: View {
     let header: [MdInline]
     let align: [MdAlign]
@@ -240,29 +298,50 @@ struct MdTable: View {
 
     var body: some View {
         let s = ctx.style
-        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+        let widths = mdColumnWidths(header: header.map { mdPlain($0, style: s) }, rows: rows.map { $0.map { mdPlain($0, style: s) } },
+                                    size: s.size, cap: s.size * 26)
+        ScrollView(.horizontal, showsIndicators: true) {
+            Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(Array(header.enumerated()), id: \.offset) { c, h in
-                        cell(h, c).fontWeight(.semibold).gridColumnAlignment(alignment(c))
+                        cell(h, c, widths).fontWeight(.semibold).gridColumnAlignment(alignment(c))
                     }
                 }
                 .background(s.codeBackground.opacity(0.6))
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     Rectangle().fill(s.tableLine).frame(height: 1).gridCellUnsizedAxes(.horizontal)
                     GridRow {
-                        ForEach(Array(row.enumerated()), id: \.offset) { c, v in cell(v, c) }
+                        ForEach(Array(row.enumerated()), id: \.offset) { c, v in cell(v, c, widths) }
                     }
                 }
             }
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(s.tableLine))
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .fixedSize(horizontal: false, vertical: true)
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(s.tableLine))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .fixedSize()
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 
-    private func cell(_ v: MdInline, _ c: Int) -> some View {
-        mdText(v, ctx: ctx, shade: .full)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment(c), vertical: .center))
+    @ViewBuilder private func cellText(_ v: MdInline) -> some View {
+        if let p = mdPoints(v) {
+            VStack(alignment: .leading, spacing: ctx.style.size * 0.35) {
+                if let lead = p.lead { mdText(lead, ctx: ctx, shade: .full).fixedSize(horizontal: false, vertical: true) }
+                ForEach(p.points.indices, id: \.self) { k in
+                    HStack(alignment: .firstTextBaseline, spacing: ctx.style.size * 0.35) {
+                        Text(p.points[k].marker).foregroundStyle(.secondary)
+                        mdText(p.points[k].text, ctx: ctx, shade: .full).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        } else {
+            mdText(v, ctx: ctx, shade: .full).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func cell(_ v: MdInline, _ c: Int, _ widths: [CGFloat]) -> some View {
+        cellText(v)
+            .frame(width: c < widths.count ? widths[c] : nil, alignment: Alignment(horizontal: alignment(c), vertical: .top))
+            .frame(maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, ctx.style.size * 0.7)
             .padding(.vertical, ctx.style.size * 0.35)
     }
