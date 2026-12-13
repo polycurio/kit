@@ -2,6 +2,10 @@ import Foundation
 
 private func data(_ s: String) -> Data { Data(s.utf8) }
 
+@MainActor private func unconnectedLink() -> SocketLink {
+    SocketLink(url: URL(string: "ws://127.0.0.1:1")!, tokenFile: URL(fileURLWithPath: "/nonexistent"), tokenHeader: "x-token", hello: Data())
+}
+
 let socketLinkTests: [TestCase] = [
     test("should wait 1, 2, 5 then 10 seconds between reconnects") {
         var b = SocketLink.Backoff()
@@ -30,6 +34,40 @@ let socketLinkTests: [TestCase] = [
     test("should treat any other message, or one that is not JSON, as other") {
         expectEqual(SocketLink.classify(data(#"{"type":"status"}"#)), .other)
         expectEqual(SocketLink.classify(data("nope")), .other)
+    },
+    test("should hand a reply no request waits for to the unclaimed handler") {
+        MainActor.assumeIsolated {
+            let link = unconnectedLink()
+            var unclaimed: [Data] = []
+            var other = 0
+            link.onUnclaimed = { unclaimed.append($0) }
+            link.onMessage = { _ in other += 1 }
+            let push = data(#"{"id":"R-1","type":"reminder-due"}"#)
+            link.handle(push)
+            expectEqual(unclaimed, [push])
+            expectEqual(other, 0)
+        }
+    },
+    test("should drop a reply no request waits for when there is no unclaimed handler") {
+        MainActor.assumeIsolated {
+            let link = unconnectedLink()
+            var other = 0
+            link.onMessage = { _ in other += 1 }
+            link.handle(data(#"{"id":"R-1","type":"reminder-due"}"#))
+            expectEqual(other, 0)
+        }
+    },
+    test("should still send a message without an id to onMessage when an unclaimed handler is set") {
+        MainActor.assumeIsolated {
+            let link = unconnectedLink()
+            var unclaimed = 0
+            var other = 0
+            link.onUnclaimed = { _ in unclaimed += 1 }
+            link.onMessage = { _ in other += 1 }
+            link.handle(data(#"{"type":"status"}"#))
+            expectEqual(unclaimed, 0)
+            expectEqual(other, 1)
+        }
     },
     test("should describe link errors in neutral words") {
         expectEqual("\(SocketLinkError.offline)", "offline")

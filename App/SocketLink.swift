@@ -13,9 +13,11 @@ enum SocketLinkError: Error, Equatable, CustomStringConvertible {
 
 /// A WebSocket to a local server with a file token; reconnects with backoff (never throws to the UI).
 /// `request` matches a reply by id; `{type:"app-changed", what}` pushes go to `onChanged`; everything else to `onMessage`.
+/// A message with an id no request waits for goes to `onUnclaimed`, or is dropped when that is nil.
 @MainActor
 final class SocketLink {
     var onMessage: (Data) -> Void = { _ in }
+    var onUnclaimed: ((Data) -> Void)?
     var onOnline: (Bool) -> Void = { _ in }
     var onChanged: (String) -> Void = { _ in }
     private(set) var online = false
@@ -120,14 +122,19 @@ final class SocketLink {
                     case .string(let s): data = Data(s.utf8)
                     @unknown default: data = Data()
                     }
-                    switch Self.classify(data) {
-                    case .reply(let id): self.pending.removeValue(forKey: id)?.resume(returning: data)
-                    case .changed(let what): self.onChanged(what)
-                    case .other: self.onMessage(data)
-                    }
+                    self.handle(data)
                     self.receive()
                 }
             }
+        }
+    }
+
+    func handle(_ data: Data) {
+        switch Self.classify(data) {
+        case .reply(let id):
+            if let c = pending.removeValue(forKey: id) { c.resume(returning: data) } else { onUnclaimed?(data) }
+        case .changed(let what): onChanged(what)
+        case .other: onMessage(data)
         }
     }
 
