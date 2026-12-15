@@ -17,6 +17,28 @@ let socketLinkTests: [TestCase] = [
         b.reset()
         expectEqual(b.next(), 1)
     },
+    test("should back off to 10 seconds when the link keeps dropping as soon as it is up") {
+        var b = SocketLink.Backoff()
+        let waits = (0..<5).map { _ in b.lost(upFor: 2) }
+        expectEqual(waits, [1, 2, 5, 10, 10])
+    },
+    test("should start the waits again from one second after a link that stayed up 30 seconds") {
+        var b = SocketLink.Backoff()
+        _ = b.lost(upFor: nil); _ = b.lost(upFor: nil); _ = b.lost(upFor: nil)
+        expectEqual(b.lost(upFor: 30), 1)
+    },
+    test("should keep counting up when the link never came up") {
+        var b = SocketLink.Backoff()
+        expectEqual([b.lost(upFor: nil), b.lost(upFor: nil)], [1, 2])
+    },
+    test("should take messages far bigger than URLSession's 1 MB default") {
+        expect(SocketLink.maxMessage >= 64 * 1024 * 1024)
+    },
+    test("should have no problem to report before it has ever gone down") {
+        MainActor.assumeIsolated {
+            expectEqual(unconnectedLink().lastProblem, nil)
+        }
+    },
     test("should read an error reply's message") {
         expectEqual(SocketLink.errorText(data(#"{"id":"r1","type":"error","message":"unknown request"}"#)), "unknown request")
     },
