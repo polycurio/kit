@@ -11,7 +11,8 @@ enum SocketLinkError: Error, Equatable, CustomStringConvertible {
     }
 }
 
-/// A WebSocket to a local server with a file token; reconnects with backoff (never throws to the UI).
+/// A WebSocket to a local server with a file token; reconnects with backoff (never throws to the UI). Every connect and
+/// every loss, with its reason, goes to `onLog`, so an app can keep a log of why it went offline.
 /// `request` matches a reply by id; `{type:"app-changed", what}` pushes go to `onChanged`; everything else to `onMessage`.
 /// A message with an id no request waits for goes to `onUnclaimed`, or is dropped when that is nil.
 @MainActor
@@ -20,6 +21,9 @@ final class SocketLink {
     var onUnclaimed: ((Data) -> Void)?
     var onOnline: (Bool) -> Void = { _ in }
     var onChanged: (String) -> Void = { _ in }
+    var onLog: (String) -> Void = { _ in }
+    /// Why the link last went down, until it is up again.
+    private(set) var lastProblem: String?
     private(set) var online = false
     private let url: URL
     private let tokenFile: URL
@@ -28,6 +32,12 @@ final class SocketLink {
     private var pending: [String: CheckedContinuation<Data, Error>] = [:]
     private var task: URLSessionWebSocketTask?
     private var backoff = Backoff()
+    private var upSince: Date?
+    private var retrying = false
+
+    /// The largest message the link takes. URLSession's own limit is 1 MB, and a long chat's state is bigger: past
+    /// the limit every receive fails, so the link would drop, reconnect, ask again and drop again.
+    nonisolated static let maxMessage = 64 << 20
 
     init(url: URL, tokenFile: URL, tokenHeader: String, hello: Data) {
         self.url = url
@@ -45,6 +55,12 @@ final class SocketLink {
             return delays[min(attempt, delays.count - 1)]
         }
         mutating func reset() { attempt = 0 }
+        /// The wait after a loss: from one second again only when the link had stayed up a while, so a link that
+        /// drops as soon as it is up backs off to 10 seconds instead of retrying every second.
+        mutating func lost(upFor: TimeInterval?) -> Double {
+            if let upFor, upFor >= 30 { reset() }
+            return next()
+        }
     }
 
     /// What an incoming message is for: the reply to a request, a push saying an area changed, or anything else.
@@ -67,21 +83,24 @@ final class SocketLink {
 
     func connect() {
         guard let token = try? String(contentsOf: tokenFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) else {
-            return retry()
+            return retry("no token at \(tokenFile.path)")
         }
         var req = URLRequest(url: url)
         req.setValue(token, forHTTPHeaderField: tokenHeader)
         let t = URLSession.shared.webSocketTask(with: req)
+        t.maximumMessageSize = Self.maxMessage
         task = t
         t.resume()
         t.send(.data(hello)) { [weak self] err in
             Task { @MainActor in
-                guard let self else { return }
-                if err != nil { return self.retry() }
+                guard let self, t === self.task else { return }
+                if let err { return self.retry(err.localizedDescription) }
                 self.online = true
-                self.backoff.reset()
+                self.upSince = Date()
+                self.lastProblem = nil
+                self.onLog("link \(self.url.absoluteString): online")
                 self.onOnline(true)
-                self.receive()
+                self.receive(t)
             }
         }
     }
@@ -109,12 +128,13 @@ final class SocketLink {
         return try JSONDecoder().decode(T.self, from: reply)
     }
 
-    private func receive() {
-        task?.receive { [weak self] result in
+    /// Reads from `t` until it fails; a failure of a task the link has already left (cancelled by a retry) is ignored.
+    private func receive(_ t: URLSessionWebSocketTask) {
+        t.receive { [weak self] result in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, t === self.task else { return }
                 switch result {
-                case .failure: self.retry()
+                case .failure(let err): self.retry(err.localizedDescription)
                 case .success(let msg):
                     let data: Data
                     switch msg {
@@ -123,7 +143,7 @@ final class SocketLink {
                     @unknown default: data = Data()
                     }
                     self.handle(data)
-                    self.receive()
+                    self.receive(t)
                 }
             }
         }
@@ -138,13 +158,23 @@ final class SocketLink {
         }
     }
 
-    private func retry() {
+    /// Drops the connection and tries again after the backoff; one retry at a time.
+    private func retry(_ reason: String) {
+        guard !retrying else { return }
+        retrying = true
         task?.cancel()
         task = nil
+        let upFor = upSince.map { Date().timeIntervalSince($0) }
+        upSince = nil
+        lastProblem = reason
         if online { online = false; onOnline(false) }
         for c in pending.values { c.resume(throwing: SocketLinkError.offline) }
         pending.removeAll()
-        let delay = backoff.next()
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.connect() }
+        let delay = backoff.lost(upFor: upFor)
+        onLog("link \(url.absoluteString): lost (\(reason))\(upFor.map { String(format: " after %.0f s", $0) } ?? ""), trying again in \(Int(delay)) s")
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.retrying = false
+            self?.connect()
+        }
     }
 }
