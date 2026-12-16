@@ -243,6 +243,31 @@ let tasksTests: [TestCase] = [
         expectEqual(source.last("app-task-move")?["session"] as? String, "s1")
         expectEqual(source.last("app-task-move")?["part"] as? String, "t1")
     },
+    test("should clamp a long note title on its card at a word and keep short notes whole") {
+        let long = String(repeating: "word ", count: 40)
+        let node = try JSONDecoder().decode(GraphNode.self, from: Data(#"{"id":"n","kind":"note","title":"\#(long)"}"#.utf8))
+        expect(node.title.count <= GraphNode.noteTitleLimit + 1, "title was \(node.title.count) long")
+        expect(node.title.hasSuffix("word…"), node.title)
+        expectEqual(node.text, long)
+        let short = try JSONDecoder().decode(GraphNode.self, from: Data(#"{"id":"n","kind":"note","title":"Ask Raj"}"#.utf8))
+        expectEqual(short.title, "Ask Raj")
+        expectEqual(short.text, nil)
+        let chat = try JSONDecoder().decode(GraphNode.self, from: Data(#"{"id":"c","kind":"chat","title":"\#(long)"}"#.utf8))
+        expectEqual(chat.title, long)
+    },
+    test("should re-add a removed note with its full text on undo") {
+        let long = String(repeating: "word ", count: 40)
+        let source = FakeSource()
+        source.replies["app-task-page"] = pageReply.replacingOccurrences(of: "Ask Raj", with: long)
+        run {
+            let store = await opened(source)
+            source.replies["app-task-page"] = pageReply.replacingOccurrences(of: "Ask Raj", with: long)
+            await store.open("t1")
+            await store.remove(store.page!.nodes.first { $0.id == "n1" }!)
+            await store.undo()
+        }
+        expectEqual(source.last("app-note-add")?["text"] as? String, long)
+    },
     test("should do nothing when there is nothing to undo") {
         let source = FakeSource()
         run {

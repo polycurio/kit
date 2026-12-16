@@ -97,11 +97,30 @@ public struct GraphNode: Codable, Equatable, Identifiable, Sendable {
     public var done: [String]?
     public var at: Double
     public var session: String?
+    /// A note's whole text, when `title` is its clamped form for a card; nil for anything else.
+    public var text: String?
+
+    /// The longest a note's title runs on a card (about two lines).
+    public static let noteTitleLimit = 80
+
+    public static func clamped(_ s: String, limit: Int = noteTitleLimit) -> String {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count > limit else { return t }
+        let cut = String(t.prefix(limit))
+        let atWord = cut.lastIndex(of: " ").map { String(cut[..<$0]) }
+        let base = atWord.flatMap { $0.count >= limit / 2 ? $0 : nil } ?? cut
+        return base.trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+    }
 
     public init(id: String, kind: Kind, parent: String = "", title: String = "", colour: String? = nil, last: String? = nil,
                 done: [String]? = nil, at: Double = 0, session: String? = nil) {
-        self.id = id; self.kind = kind; self.parent = parent; self.title = title; self.colour = colour; self.last = last
+        self.id = id; self.kind = kind; self.parent = parent; self.colour = colour; self.last = last
         self.done = done; self.at = at; self.session = session
+        if kind == .note, Self.clamped(title) != title.trimmingCharacters(in: .whitespacesAndNewlines) {
+            self.title = Self.clamped(title); self.text = title
+        } else {
+            self.title = title
+        }
     }
 
     enum CodingKeys: String, CodingKey { case id, kind, parent, title, colour, last, done, at, session }

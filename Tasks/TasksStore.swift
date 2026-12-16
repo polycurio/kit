@@ -110,7 +110,7 @@ public final class TasksStore: ObservableObject {
             await edit("app-task-unplace", ["session": session], undo: node.parent.isEmpty ? nil : undo)
         case .note:
             let owner = page?.nodes.first { $0.id == node.parent }
-            var back: [String: Any] = ["text": node.title]
+            var back: [String: Any] = ["text": node.text ?? node.title]
             if let owner, owner.kind == .chat { back["session"] = owner.session ?? owner.id } else { back["parent"] = node.parent }
             await edit("app-note-drop", ["note": node.id], undo: Inverse(type: "app-note-add", body: back))
         }
