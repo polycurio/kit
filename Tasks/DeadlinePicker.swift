@@ -62,8 +62,21 @@ public func deadlineTone(_ c: BoardCard, today: Int) -> Tone? {
     return d < today ? .red : d - today <= 3 ? .orange : nil
 }
 
-/// The days a deadline may be set to: today up to a year out.
-public func deadlineChoices(today: Int) -> (min: Int, max: Int) { (today, today + 366) }
+/// The days a deadline may be set to: today up to a year out. A deadline already past (`current`) stays inside the
+/// range, so the calendar never moves it to today on its own.
+public func deadlineChoices(today: Int, current: Int? = nil) -> (min: Int, max: Int) {
+    (min(today, current ?? today), today + 366)
+}
+
+/// What to send for a deadline he picked: nothing when he picked nothing or what the task already has.
+func deadlineFields(_ choice: DeadlineChoice, was task: BoardCard) -> [String: Any]? {
+    guard choice != DeadlineChoice(task) else { return nil }
+    switch choice {
+    case .none: return nil
+    case .ongoing: return ["ongoing": true, "deadline": NSNull()]
+    case .date(let d): return ["deadline": d, "ongoing": false]
+    }
+}
 
 /// A new task needs a title and a date or Ongoing.
 public func canCreate(title: String, deadline: DeadlineChoice) -> Bool {
@@ -79,14 +92,17 @@ extension Tone {
 public struct DeadlinePicker: View {
     @Binding var choice: DeadlineChoice
     let today: Int
+    /// The day the picker opened on, when it was set; kept in range even when it has passed.
+    private let opened: Int?
 
     public init(choice: Binding<DeadlineChoice>, today: Int) {
         _choice = choice
         self.today = today
+        if case .date(let d) = choice.wrappedValue { opened = d } else { opened = nil }
     }
 
     public var body: some View {
-        let range = deadlineChoices(today: today)
+        let range = deadlineChoices(today: today, current: opened)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 chip("Today", .date(today))

@@ -301,8 +301,8 @@ public func graphDrop(_ node: GraphNode, onto target: String?, at origin: CGPoin
     }
 }
 
-/// The six colours a card can be given on the graph, by the names core keeps.
-public let graphColourNames = ["red", "orange", "yellow", "green", "blue", "purple"]
+/// The colours a card can be given on the graph: the same as on the page and the board.
+public let graphColourNames = taskColourNames
 
 /// What Remove says for a card: a chat leaves the task, a note or a subtask is deleted; the page's own task has none.
 public func graphRemoveTitle(_ node: GraphNode) -> String? {

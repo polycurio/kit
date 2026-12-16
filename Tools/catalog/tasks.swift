@@ -108,23 +108,26 @@ private func graphFixture(root: String, title: String) -> [GraphNode] {
     let offline = fixtureStore(down: true)
     let today = localDay(Date())
     let actions = [TaskAction(title: "Open in ergon") { _ in }]
-    func graph(_ panel: GraphPanel? = nil, toast: String? = nil) -> GraphView {
-        GraphView(store: paged, page: graphPage(paged), actions: actions, startPanel: panel, toast: toast)
+    func graph(_ panel: GraphPanel? = nil, toast: String? = nil, failed: Bool = false) -> GraphView {
+        GraphView(store: paged, page: graphPage(paged), actions: actions, startPanel: panel, toast: toast, toastFailed: failed)
     }
     let choices = [ChatChoice(session: "u1", name: "Look at the reading overlay", part: nil, task: nil),
                    ChatChoice(session: "u2", name: "Tidy the kit's catalog", part: nil, task: nil),
                    ChatChoice(session: "s9", name: "Monthly report page", part: "d", task: "Write the monthly report page")]
     return [
         ("tasks-board-wide", AnyView(BoardView(store: store, open: { _ in }, profileNames: ["work": "Work", "polycurio": "polycurio"]).frame(width: 1100, height: 720))),
+        ("tasks-board-noema", AnyView(BoardView(store: store, open: { _ in }).frame(width: 623, height: 900))),
         ("tasks-board-narrow", AnyView(BoardView(store: store, open: { _ in }).frame(width: 420, height: 980))),
         ("tasks-board-offline", AnyView(BoardView(store: offline, open: { _ in }).frame(width: 700, height: 300))),
         ("tasks-archive", AnyView(ArchiveList(store: store).frame(width: 700, height: 240))),
         ("tasks-new", AnyView(NewTaskSheet(store: store) {})),
         ("tasks-deadline-picked", AnyView(DeadlinePicker(choice: .constant(.date(today + 3)), today: today).padding(14).frame(width: 350))),
+        ("tasks-deadline-overdue", AnyView(DeadlinePicker(choice: .constant(.date(today - 3)), today: today).padding(14).frame(width: 350))),
         ("tasks-page-wide", AnyView(TaskPageView(store: paged, graph: AnyView(graph()), extraActions: actions).frame(width: 1000, height: 900))),
         ("tasks-page-narrow", AnyView(TaskPageView(store: paged, graph: AnyView(graph()), extraActions: actions).frame(width: 480, height: 900))),
         ("tasks-graph-wide", AnyView(graph(.done("s1")).frame(width: 1000, height: 560))),
         ("tasks-graph-narrow", AnyView(graph(toast: "Subtask moved under “Hook the board into Noema and move the old to-dos”").frame(width: 480, height: 520))),
+        ("tasks-graph-failed", AnyView(graph(toast: TasksStore.offlineLine, failed: true).frame(width: 760, height: 420))),
         ("tasks-graph-note", AnyView(graph(.editNote("n2")).frame(width: 760, height: 480))),
         ("tasks-graph-add-chat", AnyView(ChatPicker(choices: choices, failed: nil) { _ in }.padding(14))),
         ("tasks-graph-add-chat-offline", AnyView(ChatPicker(choices: nil, failed: TasksStore.offlineLine) { _ in }.padding(14))),

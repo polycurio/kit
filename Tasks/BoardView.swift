@@ -3,8 +3,15 @@ import SwiftUI
 // The task board (ADR 0077): Now / Next / Later / Done, ordered by core. Cards move by drag; the header carries the P0
 // warning, tomorrow's archive notice and, on the 1st, the month's report.
 
-/// Under this width the columns fold into one list with a header per column.
-func boardFolds(width: CGFloat) -> Bool { width < 560 }
+/// The narrowest a column may be before the board folds; under it a card's deadline has no room.
+let boardColumnMinWidth: CGFloat = 200
+
+/// The columns fold into one list with a header per column when four columns, after the board's margins (16 each
+/// side) and gaps (12 between), would each be narrower than `boardColumnMinWidth`.
+func boardFolds(width: CGFloat) -> Bool {
+    let columns = CGFloat(BoardColumn.allCases.count)
+    return (width - 32 - 12 * (columns - 1)) / columns < boardColumnMinWidth
+}
 
 /// The board as shown: core's columns, with a card he just dropped already in its new column (at the top) until core's
 /// fresh board arrives.
@@ -29,8 +36,8 @@ func boardProfileName(_ id: String?, names: [String: String]) -> String {
     return names[id] ?? (id == "other" ? "Other" : id)
 }
 
-/// The colours a task, chat or note can be given, by the name core keeps.
-let taskColourNames = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"]
+/// The colours a task, chat or note can be given, by the name core keeps; the page, the board and the graph offer the same.
+public let taskColourNames = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"]
 
 func taskColour(_ name: String?) -> Color? {
     switch name {
@@ -265,9 +272,9 @@ public struct BoardView: View {
         guard from != to else { return false }
         withAnimation(reduceMotion ? nil : .snappy) { moved[id] = to }
         Task {
-            await store.column(id, to.rawValue)
+            let ok = await store.column(id, to.rawValue)
             moved[id] = nil
-            if store.error == nil && store.canUndo { show(to == .done ? "Finished" : "Moved to \(to.title)") }
+            if ok && store.canUndo { show(to == .done ? "Finished" : "Moved to \(to.title)") }
         }
         return true
     }
@@ -298,12 +305,14 @@ struct UndoToast: View {
     let line: String
     var cap: CGFloat = 340
     var alignment: Alignment = .center
-    let undo: () -> Void
+    /// Nil for a line saying an edit didn't go through: no Undo, a warning mark.
+    var undo: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 12) {
+            if undo == nil { Image(systemName: "exclamationmark.circle").font(.system(size: 12, weight: .semibold)).foregroundStyle(.orange) }
             Text(line).font(.system(size: 12, weight: .medium)).lineLimit(1)
-            Button("Undo", action: undo).buttonStyle(.link).font(.system(size: 12, weight: .semibold)).fixedSize()
+            if let undo { Button("Undo", action: undo).buttonStyle(.link).font(.system(size: 12, weight: .semibold)).fixedSize() }
         }
         .padding(.horizontal, 16).padding(.vertical, 9)
         .glassCapsule()
@@ -347,10 +356,17 @@ struct CardView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !card.done {
-                HStack(spacing: 8) {
-                    PriorityChip(priority: card.priority)
-                    DeadlineLabel(card: card, today: today)
-                    Spacer(minLength: 0)
+                // The deadline is never cut: beside the priority when it fits, under it when it doesn't.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        PriorityChip(priority: card.priority)
+                        DeadlineLabel(card: card, today: today).fixedSize()
+                        Spacer(minLength: 0)
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        PriorityChip(priority: card.priority)
+                        DeadlineLabel(card: card, today: today, wraps: true)
+                    }
                 }
             }
             if cardFootShows(card) {
@@ -392,6 +408,8 @@ struct PriorityChip: View {
 struct DeadlineLabel: View {
     let card: BoardCard
     let today: Int
+    /// Runs onto a second line rather than being cut, where even its own line is too narrow.
+    var wraps = false
     var body: some View {
         let tone = deadlineTone(card, today: today)
         let icon = card.deadline != nil ? "calendar" : card.ongoing || card.state == .ongoing ? "infinity" : "calendar.badge.exclamationmark"
@@ -399,7 +417,8 @@ struct DeadlineLabel: View {
             .labelStyle(.titleAndIcon)
             .font(.system(size: 11, weight: tone == nil ? .regular : .semibold))
             .foregroundStyle(tone?.color ?? .secondary)
-            .lineLimit(1)
+            .lineLimit(wraps ? nil : 1)
+            .fixedSize(horizontal: false, vertical: wraps)
     }
 }
 

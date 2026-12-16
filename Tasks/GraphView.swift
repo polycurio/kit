@@ -20,9 +20,15 @@ public struct GraphView: View {
     /// Where cards he just let go of sit until core has saved them.
     @State private var local: [String: CGPoint] = [:]
     @State private var toast: String?
+    /// The toast says an edit didn't go through: no Undo.
+    @State private var toastFailed = false
     @State private var toastTimer: Task<Void, Never>?
     @State private var adding: GraphAdd?
-    @State private var draft = ""
+    /// What he wrote in each Add form; kept until core takes it, so a refused add never loses his words.
+    @State private var drafts: [GraphAdd: String] = [:]
+    /// Why the open Add form's last send didn't go through.
+    @State private var addFailed: String?
+    @State private var sending = false
     @State private var choices: [ChatChoice]?
     @State private var choicesFailed: String?
     /// The open card's list or note field, by card id: its height on the graph, so the cards below move down.
@@ -36,12 +42,13 @@ public struct GraphView: View {
         self.init(store: store, page: page, actions: actions, startPanel: nil, toast: nil)
     }
 
-    init(store: TasksStore, page: TaskPage, actions: [TaskAction], startPanel: GraphPanel?, toast: String?) {
+    init(store: TasksStore, page: TaskPage, actions: [TaskAction], startPanel: GraphPanel?, toast: String?, toastFailed: Bool = false) {
         self.store = store
         self.page = page
         self.actions = actions
         self.startPanel = startPanel
         _toast = State(initialValue: toast)
+        _toastFailed = State(initialValue: toastFailed)
     }
 
     /// The store's page once it has this task's, so an edit shows without the app passing the page again.
@@ -60,10 +67,10 @@ public struct GraphView: View {
             .overlay(alignment: .top) { toolbar.padding(10) }
             .overlay(alignment: .bottomLeading) {
                 if let toast {
-                    UndoToast(line: toast, cap: graphToastWidth(width), alignment: .leading) {
+                    UndoToast(line: toast, cap: graphToastWidth(width), alignment: .leading, undo: toastFailed ? nil : {
                         self.toast = nil
-                        Task { await store.undo() }
-                    }
+                        Task { if !(await store.undo()) { showFailed() } }
+                    })
                     .padding(.leading, 14)
                 }
             }
@@ -90,8 +97,8 @@ public struct GraphView: View {
             drop: { node, drop, was in letGo(node, drop, was: was) },
             colour: { node, c in run(c == nil ? "Colour taken off" : "Colour changed") { await store.colour(node: node.id, c) } },
             remove: { node in run(removedLine(node)) { await store.remove(node) } },
-            addNote: { node, text in run("Note added") { await store.addNote(text, on: node) } },
-            editNote: { node, text in run("Note changed") { await store.editNote(node, text) } },
+            addNote: { node, text in await kept("Note added") { await store.addNote(text, on: node) } },
+            editNote: { node, text in await kept("Note changed") { await store.editNote(node, text) } },
             actions: actions)
     }
 
@@ -100,9 +107,9 @@ public struct GraphView: View {
         case .move(let p):
             local[node.id] = p
             Task {
-                await store.move(node: node.id, x: p.x, y: p.y, was: GraphPoint(x: was.x, y: was.y))
+                let ok = await store.move(node: node.id, x: p.x, y: p.y, was: GraphPoint(x: was.x, y: was.y))
                 local[node.id] = nil
-                if store.error == nil && store.canUndo { show("Card moved") }
+                if !ok { showFailed() } else if store.canUndo { show("Card moved") }
             }
         case .reattach(let session, let task):
             run("Chat moved to \(title(task))") { await store.reattach(chat: session, to: task) }
@@ -121,15 +128,24 @@ public struct GraphView: View {
         }
     }
 
-    /// Runs an edit, then offers Undo when core took it.
-    private func run(_ line: String, _ op: @escaping () async -> Void) {
-        Task {
-            await op()
-            if store.error == nil && store.canUndo { show(line) }
-        }
+    /// Runs an edit, then offers Undo when core took it, or says on the graph why it didn't.
+    private func run(_ line: String, _ op: @escaping () async -> Bool) {
+        Task { _ = await kept(line, op) }
     }
 
-    private func show(_ line: String) {
+    /// Runs an edit and gives the line saying why it didn't go through, or nil when core took it.
+    private func kept(_ line: String, _ op: () async -> Bool) async -> String? {
+        guard await op() else { return failedLine }
+        if store.canUndo { show(line) }
+        return nil
+    }
+
+    private var failedLine: String { store.error ?? TasksStore.offlineLine }
+
+    private func showFailed() { show(failedLine, failed: true) }
+
+    private func show(_ line: String, failed: Bool = false) {
+        toastFailed = failed
         withAnimation(reduceMotion ? nil : .snappy) { toast = line }
         toastTimer?.cancel()
         toastTimer = Task {
@@ -162,7 +178,7 @@ public struct GraphView: View {
 
     private func tool(_ kind: GraphAdd, _ title: String, _ symbol: String, _ labelled: Bool) -> some View {
         Button {
-            draft = ""
+            addFailed = nil
             adding = kind
             if kind == .chat {
                 choices = nil
@@ -191,16 +207,16 @@ public struct GraphView: View {
         switch kind {
         case .note:
             VStack(alignment: .trailing, spacing: 10) {
-                TextField("Write a note…", text: $draft, axis: .vertical)
+                TextField("Write a note…", text: draft(.note), axis: .vertical)
                     .lineLimit(3...8).textFieldStyle(.roundedBorder).frame(width: 300)
                     .onSubmit(addNote)
-                Button("Add note", action: addNote).glassButton(prominent: true).disabled(trimmed.isEmpty)
+                addFoot("Add note", .note, action: addNote)
             }
         case .subtask:
             VStack(alignment: .trailing, spacing: 10) {
-                TextField("What needs doing?", text: $draft).textFieldStyle(.roundedBorder).frame(width: 300)
+                TextField("What needs doing?", text: draft(.subtask)).textFieldStyle(.roundedBorder).frame(width: 300)
                     .onSubmit(addSubtask)
-                Button("Add subtask", action: addSubtask).glassButton(prominent: true).disabled(trimmed.isEmpty)
+                addFoot("Add subtask", .subtask, action: addSubtask)
             }
         case .chat:
             ChatPicker(choices: choices, failed: choicesFailed) { c in
@@ -210,20 +226,51 @@ public struct GraphView: View {
         }
     }
 
-    private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    private func addNote() {
-        let text = trimmed
-        guard !text.isEmpty else { return }
-        adding = nil
-        run("Note added") { await store.addNote(text) }
+    private func draft(_ kind: GraphAdd) -> Binding<String> {
+        Binding(get: { drafts[kind] ?? "" }, set: { drafts[kind] = $0 })
     }
 
-    private func addSubtask() {
-        let text = trimmed
-        guard !text.isEmpty else { return }
-        adding = nil
-        run("Subtask added") { await store.addSubtask(text) }
+    private func trimmed(_ kind: GraphAdd) -> String { (drafts[kind] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Why the last send didn't go through, then the button.
+    private func addFoot(_ title: String, _ kind: GraphAdd, action: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            if let addFailed { FailedLine(line: addFailed) }
+            Spacer(minLength: 0)
+            Button(title, action: action).glassButton(prominent: true).disabled(trimmed(kind).isEmpty || sending)
+        }
+        .frame(width: 300)
+    }
+
+    private func addNote() { add(.note, "Note added") { await store.addNote($0) } }
+
+    private func addSubtask() { add(.subtask, "Subtask added") { await store.addSubtask($0) } }
+
+    /// Sends what he wrote; the form closes and forgets it only once core took it. Otherwise it stays open with his
+    /// words and says why (on the graph, if he closed it meanwhile).
+    private func add(_ kind: GraphAdd, _ line: String, _ op: @escaping (String) async -> Bool) {
+        let text = trimmed(kind)
+        guard !text.isEmpty, !sending else { return }
+        sending = true
+        addFailed = nil
+        Task {
+            let failed = await kept(line) { await op(text) }
+            sending = false
+            guard let failed else {
+                drafts[kind] = nil
+                if adding == kind { adding = nil }
+                return
+            }
+            if adding == kind { addFailed = failed } else { show(failed, failed: true) }
+        }
+    }
+}
+
+/// Why an edit didn't go through, beside the field he wrote in.
+struct FailedLine: View {
+    let line: String
+    var body: some View {
+        Label(line, systemImage: "exclamationmark.circle").font(.system(size: 11)).foregroundStyle(.orange).lineLimit(2)
     }
 }
 
@@ -292,9 +339,9 @@ struct GraphEdits {
     var drop: (GraphNode, GraphDrop, CGPoint) -> Void
     var colour: (GraphNode, String?) -> Void
     var remove: (GraphNode) -> Void
-    /// A note on a card (nil: the task).
-    var addNote: (GraphNode?, String) -> Void
-    var editNote: (GraphNode, String) -> Void
+    /// A note on a card (nil: the task). Each gives why core didn't take it, or nil when it did.
+    var addNote: (GraphNode?, String) async -> String?
+    var editNote: (GraphNode, String) async -> String?
     var actions: [TaskAction]
 }
 
@@ -355,6 +402,10 @@ private struct GraphCanvas: View {
     @State private var lift: GraphLift?
     @State private var panel: GraphPanel?
     @State private var noteDraft = ""
+    /// Notes he wrote that core didn't take, by the field they were written in; shown again when it opens.
+    @State private var unsent: [GraphPanel: String] = [:]
+    @State private var noteFailed: String?
+    @State private var noteSending = false
     @State private var started = false
     @State private var fitted = 0
     @State private var events = GraphEventBox()
@@ -471,8 +522,38 @@ private struct GraphCanvas: View {
     }
 
     private func open(_ p: GraphPanel?) {
-        noteDraft = p?.editsNote == true ? p.flatMap { nodes[$0.card] }.map { $0.text ?? $0.title } ?? "" : ""
+        noteFailed = nil
+        if let p, let kept = unsent[p] {
+            noteDraft = kept
+        } else {
+            noteDraft = p?.editsNote == true ? p.flatMap { nodes[$0.card] }.map { $0.text ?? $0.title } ?? "" : ""
+        }
         panel = p
+    }
+
+    /// Sends the note; the field closes only once core took it. Otherwise it stays open with his words and the reason
+    /// beside it, and his words come back if he opens it again. Cancel lets them go.
+    private func sendNote(_ text: String?, _ p: GraphPanel, _ node: GraphNode) {
+        guard let text else {
+            unsent[p] = nil
+            noteFailed = nil
+            panel = nil
+            return
+        }
+        guard !noteSending else { return }
+        noteSending = true
+        noteFailed = nil
+        unsent[p] = text
+        Task {
+            let failed = p.editsNote ? await edits.editNote(node, text) : await edits.addNote(node, text)
+            noteSending = false
+            if let failed {
+                if panel == p { noteFailed = failed }
+            } else {
+                unsent[p] = nil
+                if panel == p { panel = nil }
+            }
+        }
     }
 
     private func dragCard(_ id: String, _ t: CGSize, _ at: CGPoint) {
@@ -537,10 +618,8 @@ private struct GraphCanvas: View {
                 case .done:
                     DoneList(items: node.done ?? [])
                 case .addNote, .editNote:
-                    NoteField(text: $noteDraft, editing: panel.editsNote) { text in
-                        self.panel = nil
-                        guard let text else { return }
-                        if panel.editsNote { edits.editNote(node, text) } else { edits.addNote(node, text) }
+                    NoteField(text: $noteDraft, editing: panel.editsNote, failed: noteFailed, sending: noteSending) { text in
+                        sendNote(text, panel, node)
                     }
                 }
             }
@@ -625,6 +704,8 @@ private struct DoneList: View {
 private struct NoteField: View {
     @Binding var text: String
     let editing: Bool
+    var failed: String?
+    var sending = false
     let done: (String?) -> Void
     @FocusState private var focused: Bool
 
@@ -635,10 +716,11 @@ private struct NoteField: View {
                 .focused($focused)
                 .onSubmit(save)
                 .onExitCommand { done(nil) }
+            if let failed { FailedLine(line: failed).frame(maxWidth: .infinity, alignment: .leading) }
             HStack(spacing: 8) {
                 Button("Cancel") { done(nil) }.buttonStyle(.link).font(.system(size: 12))
                 Button(editing ? "Save" : "Add note", action: save).glassButton(prominent: true).controlSize(.small)
-                    .disabled(trimmed.isEmpty)
+                    .disabled(trimmed.isEmpty || sending)
             }
         }
         .padding(12)

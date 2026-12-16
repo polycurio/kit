@@ -12,6 +12,24 @@ private extension KeyedDecodingContainer {
     func optional<T: Decodable>(_ key: Key) -> T? { (try? decodeIfPresent(T.self, forKey: key)) ?? nil }
 }
 
+/// A list read one element at a time: an element this app can't read is left out and counted, never the whole list.
+struct LossyList<T: Decodable>: Decodable {
+    var items: [T] = []
+    var skipped = 0
+
+    private struct Skip: Decodable { init(from decoder: Decoder) {} }
+
+    init(_ items: [T] = []) { self.items = items }
+
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        items.reserveCapacity(c.count ?? 0)
+        while !c.isAtEnd {
+            if let v = try? c.decode(T.self) { items.append(v) } else { _ = try? c.decode(Skip.self); skipped += 1 }
+        }
+    }
+}
+
 public struct BoardCard: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var title: String
@@ -72,14 +90,21 @@ public struct Board: Codable, Equatable, Sendable {
     public var p0: P0?
     public var tomorrow: [Tomorrow]
     public var reportUrl: String?
+    /// Cards core sent that this app couldn't read and left out; never cached.
+    public var unreadable = 0
 
     public init(columns: [String: [BoardCard]] = [:], p0: P0? = nil, tomorrow: [Tomorrow] = [], reportUrl: String? = nil) {
         self.columns = columns; self.p0 = p0; self.tomorrow = tomorrow; self.reportUrl = reportUrl
     }
 
+    enum CodingKeys: String, CodingKey { case columns, p0, tomorrow, reportUrl }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(columns: c.value(.columns, [:]), p0: c.optional(.p0), tomorrow: c.value(.tomorrow, []), reportUrl: c.optional(.reportUrl))
+        let lists: [String: LossyList<BoardCard>] = c.value(.columns, [:])
+        let tomorrow: LossyList<Tomorrow> = c.value(.tomorrow, LossyList())
+        self.init(columns: lists.mapValues(\.items), p0: c.optional(.p0), tomorrow: tomorrow.items, reportUrl: c.optional(.reportUrl))
+        unreadable = lists.values.reduce(0) { $0 + $1.skipped }
     }
 
     public func cards(_ column: BoardColumn) -> [BoardCard] { columns[column.rawValue] ?? [] }
@@ -156,7 +181,7 @@ public struct TaskPage: Decodable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(task: try c.decode(BoardCard.self, forKey: .task),
                   description: (try? c.decode(Described.self, forKey: .task).description) ?? "",
-                  nodes: c.value(.nodes, []), layout: c.value(.layout, [:]))
+                  nodes: c.value(.nodes, LossyList<GraphNode>()).items, layout: c.value(.layout, [:]))
     }
 }
 

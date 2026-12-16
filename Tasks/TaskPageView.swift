@@ -96,6 +96,8 @@ public struct TaskPageView: View {
             VStack(spacing: 8) {
                 if store.offline {
                     Text(TasksStore.offlineLine).font(.system(size: 13, weight: .medium))
+                } else if let error = store.error {
+                    Text(error).font(.system(size: 13, weight: .medium))
                 } else {
                     ProgressView().controlSize(.small)
                     Text("Loading the task…").note()
@@ -129,41 +131,68 @@ public struct TaskPageView: View {
         }
     }
 
+    /// The fields in one row when they fit; otherwise the tag and the made date go to a second row. The deadline is
+    /// never cut.
     private func fields(_ task: BoardCard) -> some View {
-        HStack(alignment: .top, spacing: 26) {
-            field("Priority") {
-                Menu {
-                    ForEach(0..<4) { p in Button("P\(p)") { set(task.id, ["priority": p]) } }
-                } label: { PriorityChip(priority: task.priority) }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help("Change the priority")
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 26) {
+                mainFields(task)
+                tagField
+                Spacer(minLength: 0)
+                madeField(task)
             }
-            field("Deadline") {
-                Button { deadlineOpen = true } label: { DeadlineLabel(card: task, today: store.today) }
-                    .buttonStyle(.plain)
-                    .popover(isPresented: $deadlineOpen, arrowEdge: .bottom) {
-                        DeadlinePicker(choice: Binding(get: { DeadlineChoice(task) }, set: { pick($0, task.id) }), today: store.today)
-                            .padding(14).frame(width: 350)
-                    }
-                    .help("Change the deadline")
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 26) {
+                    mainFields(task)
+                    Spacer(minLength: 0)
+                }
+                HStack(alignment: .top, spacing: 26) {
+                    tagField
+                    Spacer(minLength: 0)
+                    madeField(task)
+                }
             }
-            field("Colour") {
-                Button { colourOpen = true } label: { swatch(task.colour, size: 14) }
-                    .buttonStyle(.plain)
-                    .popover(isPresented: $colourOpen, arrowEdge: .bottom) { colours(task) }
-                    .help("Colour the task")
-            }
-            field("Tag") {
-                TextField("Add a tag", text: $tag)
-                    .textFieldStyle(.plain).font(.system(size: 12))
-                    .frame(minWidth: 70, maxWidth: 140)
-                    .focused($tagFocused)
-                    .onSubmit { commitTag() }
-                    .onChange(of: tagFocused) { if !tagFocused { commitTag() } }
-            }
-            Spacer(minLength: 0)
-            field("Made") { Text(dayLabel(localDay(Date(timeIntervalSince1970: task.created)))).font(.system(size: 12)).foregroundStyle(.secondary) }
         }
+    }
+
+    @ViewBuilder private func mainFields(_ task: BoardCard) -> some View {
+        field("Priority") {
+            Menu {
+                ForEach(0..<4) { p in Button("P\(p)") { set(task.id, ["priority": p]) } }
+            } label: { PriorityChip(priority: task.priority) }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Change the priority")
+        }
+        field("Deadline") {
+            Button { deadlineOpen = true } label: { DeadlineLabel(card: task, today: store.today).fixedSize() }
+                .buttonStyle(.plain)
+                .popover(isPresented: $deadlineOpen, arrowEdge: .bottom) {
+                    DeadlinePicker(choice: Binding(get: { DeadlineChoice(task) }, set: { pick($0, task) }), today: store.today)
+                        .padding(14).frame(width: 350)
+                }
+                .help("Change the deadline")
+        }
+        field("Colour") {
+            Button { colourOpen = true } label: { swatch(task.colour, size: 14) }
+                .buttonStyle(.plain)
+                .popover(isPresented: $colourOpen, arrowEdge: .bottom) { colours(task) }
+                .help("Colour the task")
+        }
+    }
+
+    private var tagField: some View {
+        field("Tag") {
+            TextField("Add a tag", text: $tag)
+                .textFieldStyle(.plain).font(.system(size: 12))
+                .frame(minWidth: 70, maxWidth: 140)
+                .focused($tagFocused)
+                .onSubmit { commitTag() }
+                .onChange(of: tagFocused) { if !tagFocused { commitTag() } }
+        }
+    }
+
+    private func madeField(_ task: BoardCard) -> some View {
+        field("Made") { Text(dayLabel(localDay(Date(timeIntervalSince1970: task.created)))).font(.system(size: 12)).foregroundStyle(.secondary) }
     }
 
     private func field<C: View>(_ label: String, @ViewBuilder _ content: () -> C) -> some View {
@@ -281,12 +310,10 @@ public struct TaskPageView: View {
 
     private func set(_ id: String, _ fields: [String: Any]) { Task { await store.set(id, fields) } }
 
-    private func pick(_ choice: DeadlineChoice, _ id: String) {
-        switch choice {
-        case .none: return
-        case .ongoing: set(id, ["ongoing": true, "deadline": NSNull()])
-        case .date(let d): set(id, ["deadline": d, "ongoing": false])
-        }
+    /// Sends a deadline only when he picked one that differs from the task's.
+    private func pick(_ choice: DeadlineChoice, _ task: BoardCard) {
+        guard let fields = deadlineFields(choice, was: task) else { return }
+        set(task.id, fields)
         deadlineOpen = false
     }
 

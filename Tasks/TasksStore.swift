@@ -27,11 +27,31 @@ public final class TasksStore: ObservableObject {
     /// Today as a local calendar day, the unit deadlines are kept in.
     public var today: Int { localDay(Date()) }
 
-    private struct Inverse { let type: String; let body: [String: Any] }
+    /// The line when core says it can't put back what Undo asked for.
+    public static let undoFailedLine = "Couldn't bring it back"
+    /// The most edits Undo remembers.
+    nonisolated static let undoLimit = 50
+
+    /// What an edit changed, so only that is read again: the open page, or the board (and the page when it shows the
+    /// task the edit was on).
+    private enum Touches: Equatable { case nothing, page, board(String?) }
+
+    private struct Inverse {
+        let type: String
+        let body: [String: Any]
+        var touches: Touches = .page
+        var serial = 0
+    }
 
     private let source: TasksSource
     private let cache: URL
     private var inverses: [Inverse] = []
+    private var serial = 0
+    private var undoing = false
+    private let boardRefresh = Coalesced()
+    private let pageRefresh = Coalesced()
+    /// Counts page requests; a reply from an older one than the latest is dropped.
+    private var pageGeneration = 0
 
     public init(source: TasksSource, cache: URL) {
         self.source = source
@@ -43,92 +63,114 @@ public final class TasksStore: ObservableObject {
         if board == nil, let data = try? Data(contentsOf: cache), let cached = try? JSONDecoder().decode(Board.self, from: data) {
             board = cached
         }
-        await refreshBoard()
+        await boardRefresh.run { [weak self] in await self?.refreshBoard() }
     }
 
+    /// Opens a task's page. Another task's page is cleared first, so it never shows under his click on this one.
     public func open(_ id: String) async {
-        guard let reply = await call("app-task-page", ["part": id]), let fresh: TaskPage = decode(reply, "page") else { return }
-        page = fresh
+        if page?.task.id != id {
+            page = nil
+            error = nil
+        }
+        await loadPage(id)
+    }
+
+    /// Reads the board and the open page again, together; for an app to call when core says the tasks changed. A call
+    /// while one is running waits for one more read after it, never a read per call.
+    public func refresh() async {
+        async let board: Void = boardRefresh.run { [weak self] in await self?.refreshBoard() }
+        async let page: Void = refreshPage()
+        _ = await (board, page)
     }
 
     public func create(title: String, deadline: Int?, ongoing: Bool, priority: Int = 2) async -> Bool {
         var body: [String: Any] = ["title": title, "ongoing": ongoing, "priority": priority]
         if let deadline { body["deadline"] = deadline }
-        return await edit("app-task-create", body)
+        return await edit("app-task-create", body, touches: .board(nil))
     }
 
-    public func set(_ id: String, _ fields: [String: Any]) async {
-        await edit("app-task-fields", fields.merging(["part": id]) { _, mine in mine })
+    /// Sets fields of a task. A description alone is kept on the open page as sent, and nothing is read again.
+    @discardableResult public func set(_ id: String, _ fields: [String: Any]) async -> Bool {
+        let onlyDescription = fields.count == 1 && fields["description"] is String
+        let ok = await edit("app-task-fields", fields.merging(["part": id]) { _, mine in mine },
+                            touches: onlyDescription ? .nothing : .board(id))
+        if ok, onlyDescription, page?.task.id == id, let text = fields["description"] as? String { page?.description = text }
+        return ok
     }
 
-    public func column(_ id: String, _ c: String) async {
+    @discardableResult public func column(_ id: String, _ c: String) async -> Bool {
         let old = board?.columns.first { $0.value.contains { $0.id == id } }?.key
-        await edit("app-task-column", ["part": id, "column": c], undo: old.map { Inverse(type: "app-task-column", body: ["part": id, "column": $0]) })
+        return await edit("app-task-column", ["part": id, "column": c], touches: .board(id),
+                          undo: old.map { Inverse(type: "app-task-column", body: ["part": id, "column": $0], touches: .board(id)) })
     }
 
-    public func keep(_ id: String) async { await edit("app-task-keep", ["part": id]) }
+    public func keep(_ id: String) async { await edit("app-task-keep", ["part": id], touches: .board(id)) }
 
     public func loadArchived() async {
         var body: [String: Any] = [:]
         if let profile { body["profile"] = profile }
-        guard let reply = await call("app-board-archived", body), let cards: [BoardCard] = decode(reply, "cards") else { return }
-        archived = cards
+        guard let reply = await call("app-board-archived", body), let cards: LossyList<BoardCard> = decode(reply, "cards") else { return }
+        archived = cards.items
     }
 
     public func restore(_ id: String) async {
-        guard await edit("app-task-unarchive", ["part": id]) else { return }
+        guard await edit("app-task-unarchive", ["part": id], touches: .board(id)) else { return }
         await loadArchived()
     }
 
     public func demoteP0() async {
         guard let oldest = board?.p0?.oldest else { return }
-        await edit("app-board-p0-demote", ["part": oldest])
+        await edit("app-board-p0-demote", ["part": oldest], touches: .board(oldest))
     }
 
-    /// Keeps a card where he let it go. `was` is where it was drawn, for undo when he never dragged it before.
-    public func move(node: String, x: Double, y: Double, was: GraphPoint? = nil) async {
-        guard let task = page?.task.id else { return }
+    /// Keeps a card where he let it go. `was` is where it was drawn, for undo when he never dragged it before. Once core
+    /// has it, the open page keeps the new place; nothing is read again.
+    @discardableResult public func move(node: String, x: Double, y: Double, was: GraphPoint? = nil) async -> Bool {
+        guard let task = page?.task.id else { return false }
         let old = page?.layout[node] ?? was
-        await edit("app-graph-move", ["task": task, "node": node, "x": x, "y": y],
-                   undo: old.map { Inverse(type: "app-graph-move", body: ["task": task, "node": node, "x": $0.x, "y": $0.y]) })
+        let ok = await edit("app-graph-move", ["task": task, "node": node, "x": x, "y": y], touches: .nothing,
+                            undo: old.map { Inverse(type: "app-graph-move", body: ["task": task, "node": node, "x": $0.x, "y": $0.y]) })
+        if ok, page?.task.id == task { page?.layout[node] = GraphPoint(x: x, y: y) }
+        return ok
     }
 
-    public func colour(node: String, _ c: String?) async {
-        guard let known = page?.nodes.first(where: { $0.id == node }) else { return }
-        await edit("app-graph-colour", ["node": node, "colour": c ?? ""],
-                   undo: Inverse(type: "app-graph-colour", body: ["node": node, "colour": known.colour ?? ""]))
+    @discardableResult public func colour(node: String, _ c: String?) async -> Bool {
+        guard let known = page?.nodes.first(where: { $0.id == node }) else { return false }
+        return await edit("app-graph-colour", ["node": node, "colour": c ?? ""],
+                          undo: Inverse(type: "app-graph-colour", body: ["node": node, "colour": known.colour ?? ""]))
     }
 
-    public func reattach(chat session: String, to task: String) async {
+    @discardableResult public func reattach(chat session: String, to task: String) async -> Bool {
         let old = page?.nodes.first { $0.kind == .chat && ($0.session ?? $0.id) == session }?.parent
-        await edit("app-task-move", ["session": session, "part": task],
-                   undo: old.flatMap { $0.isEmpty ? nil : Inverse(type: "app-task-move", body: ["session": session, "part": $0]) })
+        return await edit("app-task-move", ["session": session, "part": task],
+                          undo: old.flatMap { $0.isEmpty ? nil : Inverse(type: "app-task-move", body: ["session": session, "part": $0]) })
     }
 
-    public func reparent(_ id: String, to parent: String?) async {
+    @discardableResult public func reparent(_ id: String, to parent: String?) async -> Bool {
         let old = page?.nodes.first { $0.id == id }?.parent
-        await edit("app-task-parent", ["part": id, "parent": parent ?? ""],
-                   undo: old.map { Inverse(type: "app-task-parent", body: ["part": id, "parent": $0]) })
+        return await edit("app-task-parent", ["part": id, "parent": parent ?? ""],
+                          undo: old.map { Inverse(type: "app-task-parent", body: ["part": id, "parent": $0]) })
     }
 
-    /// Adds a note to the page's task, or under the card given (a chat, or a task on the graph).
-    public func addNote(_ text: String, on node: GraphNode? = nil) async {
-        guard let task = page?.task.id else { return }
+    /// Adds a note to the page's task, or under the card given (a chat, or a task on the graph). False when core didn't
+    /// take it (`error` says why), so the field can keep his text.
+    @discardableResult public func addNote(_ text: String, on node: GraphNode? = nil) async -> Bool {
+        guard let task = page?.task.id else { return false }
         var body: [String: Any] = ["text": text]
         if let node, node.kind == .chat { body["session"] = node.session ?? node.id } else { body["parent"] = node?.id ?? task }
-        await edit("app-note-add", body) { reply in
+        return await edit("app-note-add", body) { reply in
             (reply["id"] as? String).map { Inverse(type: "app-note-drop", body: ["note": $0]) }
         }
     }
 
-    public func editNote(_ node: GraphNode, _ text: String) async {
+    @discardableResult public func editNote(_ node: GraphNode, _ text: String) async -> Bool {
         await edit("app-note-edit", ["note": node.id, "text": text],
                    undo: Inverse(type: "app-note-edit", body: ["note": node.id, "text": node.text ?? node.title]))
     }
 
-    public func addSubtask(_ title: String) async {
-        guard let task = page?.task.id else { return }
-        await edit("app-task-create", ["title": title, "parent": task]) { reply in
+    @discardableResult public func addSubtask(_ title: String) async -> Bool {
+        guard let task = page?.task.id else { return false }
+        return await edit("app-task-create", ["title": title, "parent": task]) { reply in
             ((reply["row"] as? [String: Any])?["id"] as? String).map { Inverse(type: "app-task-delete", body: ["part": $0]) }
         }
     }
@@ -152,44 +194,59 @@ public final class TasksStore: ObservableObject {
     }
 
     /// Puts a chat into the open task; undo puts it back in the task it came from, or leaves it loose again.
-    public func addChat(_ choice: ChatChoice) async {
-        guard let task = page?.task.id else { return }
+    @discardableResult public func addChat(_ choice: ChatChoice) async -> Bool {
+        guard let task = page?.task.id else { return false }
         let back = choice.part.map { Inverse(type: "app-task-move", body: ["session": choice.session, "part": $0]) }
             ?? Inverse(type: "app-task-unplace", body: ["session": choice.session])
-        await edit("app-task-move", ["session": choice.session, "part": task], undo: back)
+        return await edit("app-task-move", ["session": choice.session, "part": task], undo: back)
     }
 
-    public func remove(_ node: GraphNode) async {
+    @discardableResult public func remove(_ node: GraphNode) async -> Bool {
         switch node.kind {
         case .task:
-            await edit("app-task-delete", ["part": node.id], undo: Inverse(type: "app-task-restore", body: ["part": node.id]))
+            return await edit("app-task-delete", ["part": node.id], undo: Inverse(type: "app-task-restore", body: ["part": node.id]))
         case .chat:
             let session = node.session ?? node.id
             let undo = Inverse(type: "app-task-move", body: ["session": session, "part": node.parent])
-            await edit("app-task-unplace", ["session": session], undo: node.parent.isEmpty ? nil : undo)
+            return await edit("app-task-unplace", ["session": session], undo: node.parent.isEmpty ? nil : undo)
         case .note:
             let owner = page?.nodes.first { $0.id == node.parent }
             var back: [String: Any] = ["text": node.text ?? node.title]
             if let owner, owner.kind == .chat { back["session"] = owner.session ?? owner.id } else { back["parent"] = node.parent }
-            await edit("app-note-drop", ["note": node.id], undo: Inverse(type: "app-note-add", body: back))
+            return await edit("app-note-drop", ["note": node.id], undo: Inverse(type: "app-note-add", body: back))
         }
     }
 
-    public func undo() async {
-        guard let last = inverses.popLast() else { return }
+    /// Sends the inverse of the last edit. It is let go only once core has done it; when core is down or refuses, it
+    /// stays for another try (the line says why). Core saying it couldn't restore a task is a failure too.
+    @discardableResult public func undo() async -> Bool {
+        guard !undoing, let last = inverses.last else { return false }
+        undoing = true
+        defer { undoing = false }
+        guard let reply = await call(last.type, last.body) else { return false }
+        inverses.removeAll { $0.serial == last.serial }
         canUndo = !inverses.isEmpty
-        if await call(last.type, last.body) != nil { await refresh() }
+        await refresh(last.touches)
+        guard reply["restored"] as? Bool != false else {
+            error = Self.undoFailedLine
+            return false
+        }
+        return true
     }
 
-    /// One edit; its inverse is kept for undo, given outright or worked out from core's reply (what it made).
-    @discardableResult private func edit(_ type: String, _ body: [String: Any], undo: Inverse? = nil,
+    /// One edit; its inverse is kept for undo, given outright or worked out from core's reply (what it made). Then only
+    /// what the edit touched is read again.
+    @discardableResult private func edit(_ type: String, _ body: [String: Any], touches: Touches = .page, undo: Inverse? = nil,
                                          undoFrom: (([String: Any]) -> Inverse?)? = nil) async -> Bool {
         guard let reply = await call(type, body) else { return false }
-        if let undo = undo ?? undoFrom?(reply) {
+        if var undo = undo ?? undoFrom?(reply) {
+            serial += 1
+            undo.serial = serial
             inverses.append(undo)
+            if inverses.count > Self.undoLimit { inverses.removeFirst(inverses.count - Self.undoLimit) }
             canUndo = true
         }
-        await refresh()
+        await refresh(touches)
         return true
     }
 
@@ -214,22 +271,69 @@ public final class TasksStore: ObservableObject {
         return reply
     }
 
-    private func refresh() async {
-        await refreshBoard()
-        if let open = page?.task.id { await self.open(open) }
+    private func refresh(_ touches: Touches) async {
+        switch touches {
+        case .nothing: return
+        case .page: await refreshPage()
+        case .board(let id):
+            guard let id, id == page?.task.id else { return await boardRefresh.run { [weak self] in await self?.refreshBoard() } }
+            await refresh()
+        }
     }
 
+    private func refreshPage() async {
+        await pageRefresh.run { [weak self] in
+            guard let self, let open = self.page?.task.id else { return }
+            await self.loadPage(open)
+        }
+    }
+
+    private func loadPage(_ id: String) async {
+        pageGeneration += 1
+        let generation = pageGeneration
+        guard let reply = await call("app-task-page", ["part": id]), generation == pageGeneration,
+              let fresh: TaskPage = decode(reply, "page") else { return }
+        if fresh != page { page = fresh }
+    }
+
+    /// The cache is written only when the board changed and every card was read: a partial board never replaces it.
     private func refreshBoard() async {
+        let asked = profile
         var body: [String: Any] = [:]
-        if let profile { body["profile"] = profile }
-        guard let reply = await call("app-board", body), let fresh: Board = decode(reply, "board") else { return }
+        if let asked { body["profile"] = asked }
+        guard let reply = await call("app-board", body), asked == profile, let fresh: Board = decode(reply, "board") else { return }
+        if asked == nil {
+            let all = Array(Set(fresh.allCards.map(\.profile).filter { !$0.isEmpty })).sorted()
+            if all != profiles { profiles = all }
+        }
+        guard fresh != board else { return }
         board = fresh
-        if profile == nil { profiles = Array(Set(fresh.allCards.map(\.profile).filter { !$0.isEmpty })).sorted() }
-        if let data = try? JSONEncoder().encode(fresh) { try? data.write(to: cache, options: .atomic) }
+        if fresh.unreadable == 0, let data = try? JSONEncoder().encode(fresh) { try? data.write(to: cache, options: .atomic) }
     }
 
     private func decode<T: Decodable>(_ reply: [String: Any], _ key: String) -> T? {
         guard let part = reply[key], let data = try? JSONSerialization.data(withJSONObject: part) else { return nil }
         return try? JSONDecoder().decode(T.self, from: data)
+    }
+}
+
+/// One read at a time: a call while it runs asks for one more read after it, and waits for that. Many calls during a
+/// read make one more read, not one each.
+@MainActor private final class Coalesced {
+    private var running: Task<Void, Never>?
+    private var again = false
+
+    func run(_ work: @escaping @MainActor () async -> Void) async {
+        again = true
+        if let running { return await running.value }
+        let task = Task { @MainActor in
+            while again {
+                again = false
+                await work()
+            }
+            running = nil
+        }
+        running = task
+        await task.value
     }
 }

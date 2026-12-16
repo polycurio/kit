@@ -7,11 +7,17 @@ private final class FakeSource: TasksSource, @unchecked Sendable {
     var sent: [(type: String, body: [String: Any])] = []
     var replies: [String: String] = [:]
     var down = false
+    /// A reply for one request in particular (by its body), before `replies`.
+    var replyFor: ((String, [String: Any]) -> String?)?
+    /// How long a request takes, in nanoseconds.
+    var delayFor: ((String, [String: Any]) -> UInt64)?
+    private let lock = NSLock()
 
     func request(_ type: String, _ body: [String: Any]) async throws -> Data {
         if down { throw Down() }
-        sent.append((type, body))
-        return Data((replies[type] ?? #"{"type":"ok"}"#).utf8)
+        lock.withLock { sent.append((type, body)) }
+        if let delay = delayFor?(type, body), delay > 0 { try await Task.sleep(nanoseconds: delay) }
+        return Data((replyFor?(type, body) ?? replies[type] ?? #"{"type":"ok"}"#).utf8)
     }
 
     func types() -> [String] { sent.map(\.type) }
@@ -325,9 +331,12 @@ let tasksTests: [TestCase] = [
         expect(canCreate(title: "Ship it", deadline: .ongoing))
         expect(canCreate(title: "Ship it", deadline: .date(20810)))
     },
-    test("should fold the columns into one list when the board is narrower than 560") {
-        expect(boardFolds(width: 559))
-        expect(!boardFolds(width: 560))
+    test("should fold to one list when four columns would be under 200 points") {
+        expect(boardFolds(width: 623), "Noema's board area")
+        expect(boardFolds(width: 420))
+        expect(!boardFolds(width: 1000))
+        expect(!boardFolds(width: 868))
+        expect(boardFolds(width: 867))
     },
     test("should show a dropped card in its new column at once and leave the others where they are") {
         let board = Board(columns: ["now": [BoardCard(id: "a", column: .now)], "next": [BoardCard(id: "b"), BoardCard(id: "c")]])
@@ -412,6 +421,237 @@ let tasksTests: [TestCase] = [
         expect(cardFootShows(BoardCard(id: "a", blocks: 2)))
         expect(cardFootShows(BoardCard(id: "a", done: true, tag: "kit")))
         expect(!cardFootShows(BoardCard(id: "a")))
+    },
+    test("should keep the undo and send it again when an undo fails because metis isn't running") {
+        let long = String(repeating: "word ", count: 40)
+        let source = FakeSource()
+        var out: (Bool, Bool, String?, Bool, Bool) = (true, false, nil, false, true)
+        run {
+            let store = await opened(source)
+            source.replies["app-task-page"] = pageReply.replacingOccurrences(of: "Ask Raj", with: long)
+            await store.open("t1")
+            await store.remove(store.page!.nodes.first { $0.id == "n1" }!)
+            source.down = true
+            let first = await store.undo()
+            out.0 = first
+            out.1 = store.canUndo
+            out.2 = store.error
+            source.down = false
+            out.3 = await store.undo()
+            out.4 = store.canUndo
+        }
+        expectEqual(out.0, false)
+        expectEqual(out.1, true, "the undo is still there")
+        expectEqual(out.2, "metis isn't running")
+        expectEqual(out.3, true)
+        expectEqual(out.4, false)
+        expectEqual(source.last("app-note-add")?["text"] as? String, long)
+    },
+    test("should keep the undo when core refuses it") {
+        let source = FakeSource()
+        var out: (Bool, String?) = (false, nil)
+        run {
+            let store = await opened(source)
+            await store.colour(node: "c1", "red")
+            source.replies["app-graph-colour"] = #"{"type":"error","message":"That card is gone"}"#
+            _ = await store.undo()
+            out = (store.canUndo, store.error)
+        }
+        expectEqual(out.0, true)
+        expectEqual(out.1, "That card is gone")
+    },
+    test("should say it couldn't bring it back when core answers restored false to an undo") {
+        let source = FakeSource()
+        source.replies["app-task-restore"] = #"{"type":"app-task-restore","restored":false}"#
+        var out: (Bool, String?, Bool) = (true, nil, true)
+        run {
+            let store = await opened(source)
+            await store.remove(store.page!.nodes.first { $0.id == "sub" }!)
+            out.0 = await store.undo()
+            out.1 = store.error
+            out.2 = store.canUndo
+        }
+        expectEqual(out.0, false)
+        expectEqual(out.1, "Couldn't bring it back")
+        expectEqual(out.2, false, "core can't restore it, so there is nothing to try again")
+    },
+    test("should report a failed note add so the field can keep his text when core is down or refuses") {
+        let source = FakeSource()
+        var out: (Bool, Bool, Bool, Bool, String?) = (true, true, true, true, nil)
+        run {
+            let store = await opened(source)
+            source.down = true
+            out.0 = await store.addNote("Ask Raj about the copy")
+            out.1 = await store.editNote(store.page!.nodes.first { $0.id == "n1" }!, "Ask Raj and Ana")
+            out.2 = await store.addSubtask("Form")
+            source.down = false
+            source.replies["app-note-add"] = #"{"type":"error","message":"That task is gone"}"#
+            out.3 = await store.addNote("Ask Raj about the copy")
+            out.4 = store.error
+        }
+        expectEqual(out.0, false)
+        expectEqual(out.1, false)
+        expectEqual(out.2, false)
+        expectEqual(out.3, false)
+        expectEqual(out.4, "That task is gone")
+    },
+    test("should not show the last task's page when the next one can't be opened") {
+        let source = FakeSource()
+        var out: (String?, Bool, String?, String?) = ("x", false, "x", nil)
+        run {
+            let store = await opened(source)
+            source.down = true
+            await store.open("t2")
+            out.0 = store.page?.task.id
+            out.1 = store.offline
+            source.down = false
+            source.replies["app-task-page"] = #"{"type":"error","message":"That task is gone"}"#
+            await store.open("t9")
+            out.2 = store.page?.task.id
+            out.3 = store.error
+        }
+        expectEqual(out.0, nil)
+        expectEqual(out.1, true)
+        expectEqual(out.2, nil)
+        expectEqual(out.3, "That task is gone")
+    },
+    test("should keep the open page when reading it again fails") {
+        let source = FakeSource()
+        var out: String?
+        run {
+            let store = await opened(source)
+            source.down = true
+            await store.open("t1")
+            out = store.page?.task.id
+        }
+        expectEqual(out, "t1")
+    },
+    test("should drop an older page reply when a newer page arrived first") {
+        let source = FakeSource()
+        let t2 = pageReply.replacingOccurrences(of: #""t1""#, with: #""t2""#)
+        var out: String?
+        run {
+            let store = await opened(source)
+            source.replyFor = { type, body in type == "app-task-page" && body["part"] as? String == "t2" ? t2 : nil }
+            source.delayFor = { type, body in type == "app-task-page" && body["part"] as? String == "t1" ? 200_000_000 : 0 }
+            async let slow: Void = store.refresh()
+            try? await Task.sleep(nanoseconds: 30_000_000)
+            await store.open("t2")
+            await slow
+            out = store.page?.task.id
+        }
+        expectEqual(out, "t2")
+    },
+    test("should make one more read, not one per call, when refreshes pile up") {
+        let source = FakeSource()
+        run {
+            let store = await opened(source)
+            source.delayFor = { _, _ in 50_000_000 }
+            async let a: Void = store.refresh()
+            async let b: Void = store.refresh()
+            async let c: Void = store.refresh()
+            async let d: Void = store.refresh()
+            _ = await (a, b, c, d)
+        }
+        let pages = source.types().filter { $0 == "app-task-page" }.count
+        let boards = source.types().filter { $0 == "app-board" }.count
+        expect((1...2).contains(pages), "page reads: \(pages)")
+        expect((1...2).contains(boards), "board reads: \(boards)")
+    },
+    test("should read only the page after a graph edit and the board after a board edit") {
+        let source = FakeSource()
+        var after: [[String]] = []
+        run {
+            let store = await opened(source)
+            await store.colour(node: "c1", "red")
+            after.append(source.types()); source.sent = []
+            await store.column("t2", "later")
+            after.append(source.types()); source.sent = []
+            await store.set("t1", ["priority": 0])
+            after.append(source.types().sorted()); source.sent = []
+            await store.set("t1", ["description": "New words"])
+            after.append(source.types()); source.sent = []
+            await store.move(node: "n1", x: 5, y: 6)
+            after.append(source.types())
+        }
+        expectEqual(after[0], ["app-graph-colour", "app-task-page"])
+        expectEqual(after[1], ["app-task-column", "app-board"])
+        expectEqual(after[2], ["app-board", "app-task-fields", "app-task-page"])
+        expectEqual(after[3], ["app-task-fields"])
+        expectEqual(after[4], ["app-graph-move"])
+    },
+    test("should keep a saved description and a moved card on the page without reading it again") {
+        let source = FakeSource()
+        var out: (String?, GraphPoint?) = (nil, nil)
+        run {
+            let store = await opened(source)
+            await store.set("t1", ["description": "New words"])
+            await store.move(node: "n1", x: 5, y: 6)
+            out = (store.page?.description, store.page?.layout["n1"])
+        }
+        expectEqual(out.0, "New words")
+        expectEqual(out.1, GraphPoint(x: 5, y: 6))
+    },
+    test("should leave the cache file alone when the board is unchanged") {
+        let cache = tempCache()
+        defer { try? FileManager.default.removeItem(at: cache) }
+        let source = FakeSource()
+        var marker = ""
+        run {
+            let store = await opened(source, cache)
+            try? Data("marker".utf8).write(to: cache)
+            await store.refresh()
+            marker = (try? String(contentsOf: cache, encoding: .utf8)) ?? ""
+            source.replies["app-board"] = boardReply(next: ["t3"])
+            await store.refresh()
+        }
+        expectEqual(marker, "marker")
+        let written = try JSONDecoder().decode(Board.self, from: Data(contentsOf: cache))
+        expectEqual(written.cards(.next).map(\.id), ["t3"])
+    },
+    test("should skip only the card it can't read and keep the cache when a card can't be read") {
+        let cache = tempCache()
+        defer { try? FileManager.default.removeItem(at: cache) }
+        let source = FakeSource()
+        var shown: ([String], [String], Int) = ([], [], 0)
+        run {
+            let store = await opened(source, cache)
+            source.replies["app-board"] = #"{"type":"app-board","board":{"columns":{"now":[\#(card("t1")),{"title":"No id"}],"next":[\#(card("t3"))],"later":[],"done":[]},"p0":null,"tomorrow":[]}}"#
+            await store.refresh()
+            shown = (store.board?.cards(.now).map(\.id) ?? [], store.board?.cards(.next).map(\.id) ?? [], store.board?.unreadable ?? 0)
+        }
+        expectEqual(shown.0, ["t1"])
+        expectEqual(shown.1, ["t3"])
+        expectEqual(shown.2, 1)
+        let cached = try JSONDecoder().decode(Board.self, from: Data(contentsOf: cache))
+        expectEqual(cached.cards(.next).map(\.id), ["t2"], "the last whole board stays cached")
+    },
+    test("should skip only the graph card it can't read when a page has one") {
+        let json = #"{"task":{"id":"t1"},"nodes":[{"id":"t1","kind":"task"},{"id":"w","kind":"whiteboard"},{"id":"n1","kind":"note","parent":"t1","title":"Ask Raj"}]}"#
+        let page = try JSONDecoder().decode(TaskPage.self, from: Data(json.utf8))
+        expectEqual(page.nodes.map(\.id), ["t1", "n1"])
+    },
+    test("should remember at most 50 edits to undo") {
+        let source = FakeSource()
+        var undone = 0
+        run {
+            let store = await opened(source)
+            for i in 0..<60 { await store.move(node: "c1", x: Double(i), y: 0) }
+            while store.canUndo, await store.undo() { undone += 1 }
+        }
+        expectEqual(undone, TasksStore.undoLimit)
+    },
+    test("should keep an overdue deadline in the picker's range and send nothing unless he picks another") {
+        let today = 20803
+        expectEqual(deadlineChoices(today: today, current: today - 3).min, today - 3)
+        expectEqual(deadlineChoices(today: today, current: today + 3).min, today)
+        expectEqual(deadlineChoices(today: today).max, today + 366)
+        let overdue = BoardCard(id: "a", deadline: today - 3, state: .dated)
+        expect(deadlineFields(.date(today - 3), was: overdue) == nil, "the same day sends nothing")
+        expect(deadlineFields(.none, was: overdue) == nil)
+        expectEqual(deadlineFields(.date(today), was: overdue)?["deadline"] as? Int, today)
+        expectEqual(deadlineFields(.ongoing, was: overdue)?["ongoing"] as? Bool, true)
+        expect(deadlineFields(.ongoing, was: BoardCard(id: "b", ongoing: true, state: .ongoing)) == nil)
     },
 ]
 
@@ -891,7 +1131,8 @@ let graphTests: [TestCase] = [
         expectEqual(graphRemoveTitle(GraphNode(id: "n", kind: .note, parent: "t")), "Delete note")
         expectEqual(graphRemoveTitle(GraphNode(id: "s", kind: .task, parent: "t")), "Delete subtask")
         expectEqual(graphRemoveTitle(GraphNode(id: "t", kind: .task)), nil)
-        expectEqual(graphColourNames.count, 6)
+        expectEqual(graphColourNames, taskColourNames)
+        expectEqual(graphColourNames.count, 9)
     },
     test("should step the camera over 300 cards in under one frame") {
         let nodes = graphOf300()
