@@ -119,6 +119,12 @@ the observable store. It shows the cached board first, then the fresh one, and r
 it keeps the board, sets `offline` and answers edits with "metis isn't running". Every edit remembers its inverse for
 `undo()`. Bodies never carry an `id` key: the socket owns it. An app adds `$KIT_TASKS` to its build.
 
+The views: `BoardView(store:open:)` (Now / Next / Later / Done with drag, the P0 warning, tomorrow's archive notice with Keep,
+the month's report link, a profile menu and the Archive with Restore; one list under 560 pt wide), `NewTaskSheet` (title, a
+date or Ongoing, priority) and `TaskPageView(store:graph:extraActions:)` (fields in a row, the description as Markdown edited
+in place, the app's graph below; `TaskAction`s are the app's own buttons, such as "Open in ergon"). They need `$KIT_UI` and
+`$KIT_MD` too. `./build.sh catalog tasks` draws them from made-up work, wide and narrow.
+
 ### Native vs web (gaps the native renderer still has)
 
 Close each by making the compare pictures match; remove the line when they do.

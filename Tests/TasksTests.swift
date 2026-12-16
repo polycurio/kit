@@ -276,4 +276,115 @@ let tasksTests: [TestCase] = [
         }
         expectEqual(source.sent.count, 0)
     },
+    test("should say due today and not overdue on the deadline day") {
+        let today = 20803
+        let c = BoardCard(id: "a", deadline: today, state: .dated)
+        expectEqual(deadlineLine(c, today: today), "Due today")
+        expectEqual(deadlineTone(c, today: today), .orange)
+        expectEqual(deadlineLine(c, today: today + 1), "Overdue by 1 day")
+        expectEqual(deadlineTone(c, today: today + 1), .red)
+    },
+    test("should say how far a date is in plain words when it is near and the date when it is not") {
+        let today = 20803
+        func line(_ d: Int) -> String { deadlineLine(BoardCard(id: "a", deadline: d, state: .dated), today: today) }
+        expectEqual(line(today - 2), "Overdue by 2 days")
+        expectEqual(line(today + 1), "Due tomorrow")
+        expectEqual(line(today + 3), "Due in 3 days")
+        expectEqual(line(today + 6), "Due in 6 days")
+        expectEqual(line(20822), "Due 4 Jan")
+    },
+    test("should say needs a deadline for an unset task and ongoing for an ongoing one") {
+        expectEqual(deadlineLine(BoardCard(id: "a"), today: 20803), "Needs a deadline")
+        expectEqual(deadlineLine(BoardCard(id: "b", ongoing: true, state: .ongoing), today: 20803), "Ongoing")
+        expectEqual(deadlineTone(BoardCard(id: "b", ongoing: true, state: .ongoing), today: 20803), nil)
+    },
+    test("should colour only open dated tasks due within three days or overdue") {
+        let today = 20803
+        expectEqual(deadlineTone(BoardCard(id: "a", deadline: today + 3, state: .dated), today: today), .orange)
+        expectEqual(deadlineTone(BoardCard(id: "a", deadline: today + 4, state: .dated), today: today), nil)
+        expectEqual(deadlineTone(BoardCard(id: "a", deadline: today - 5, done: true, state: .dated), today: today), nil)
+    },
+    test("should cap the deadline picker at one year") {
+        let range = deadlineChoices(today: 20803)
+        expectEqual(range.min, 20803)
+        expectEqual(range.max, 20803 + 366)
+    },
+    test("should turn a local calendar day into its day number and back in any time zone") {
+        for zone in ["Asia/Kolkata", "America/Los_Angeles", "Pacific/Kiritimati"] {
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = TimeZone(identifier: zone)!
+            let lateEvening = cal.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 23, minute: 59))!
+            expectEqual(localDay(lateEvening, calendar: cal), 20803, zone)
+            expectEqual(cal.dateComponents([.year, .month, .day], from: dateOf(day: 20803, calendar: cal)),
+                        DateComponents(year: 2026, month: 12, day: 16), zone)
+        }
+    },
+    test("should allow Create only with a title and a date or Ongoing") {
+        expect(!canCreate(title: "Ship it", deadline: .none))
+        expect(!canCreate(title: "  ", deadline: .ongoing))
+        expect(canCreate(title: "Ship it", deadline: .ongoing))
+        expect(canCreate(title: "Ship it", deadline: .date(20810)))
+    },
+    test("should fold the columns into one list when the board is narrower than 560") {
+        expect(boardFolds(width: 559))
+        expect(!boardFolds(width: 560))
+    },
+    test("should show a dropped card in its new column at once and leave the others where they are") {
+        let board = Board(columns: ["now": [BoardCard(id: "a", column: .now)], "next": [BoardCard(id: "b"), BoardCard(id: "c")]])
+        let shown = columnsWith(board, moved: ["c": .now])
+        expectEqual(shown[.now]?.map(\.id), ["c", "a"])
+        expectEqual(shown[.next]?.map(\.id), ["b"])
+        expectEqual(shown[.done]?.map(\.id), [])
+        expectEqual(columnsWith(board, moved: ["a": .now])[.now]?.map(\.id), ["a"])
+    },
+    test("should word the header notices in plain words with the right plural") {
+        expectEqual(p0Line(4), "4 tasks are P0")
+        expectEqual(archiveLine(1), "Going to the archive tomorrow: 1 task")
+        expectEqual(archiveLine(3), "Going to the archive tomorrow: 3 tasks")
+    },
+    test("should name a profile by its name when given and Other for tasks under no profile") {
+        expectEqual(boardProfileName("polycurio", names: ["polycurio": "Polycurio"]), "Polycurio")
+        expectEqual(boardProfileName("work", names: [:]), "work")
+        expectEqual(boardProfileName("other", names: [:]), "Other")
+        expectEqual(boardProfileName(nil, names: [:]), "All")
+    },
+    test("should send the priority picked for a new task") {
+        let source = FakeSource()
+        run {
+            let store = await opened(source)
+            _ = await store.create(title: "New", deadline: 20810, ongoing: false, priority: 0)
+            _ = await store.create(title: "Plain", deadline: nil, ongoing: true)
+        }
+        let made = source.sent.filter { $0.type == "app-task-create" }.map { $0.body["priority"] as? Int }
+        expectEqual(made, [0, 2])
+    },
+    test("should list archived tasks and restore one to the board") {
+        let source = FakeSource()
+        source.replies["app-board-archived"] = #"{"type":"app-board-archived","cards":[\#(card("old"))]}"#
+        var seen: ([String], [String]) = ([], [])
+        run {
+            let store = await opened(source)
+            await store.loadArchived()
+            seen.0 = store.archived.map(\.id)
+            source.replies["app-board-archived"] = #"{"type":"app-board-archived","cards":[]}"#
+            await store.restore("old")
+            seen.1 = store.archived.map(\.id)
+        }
+        expectEqual(seen.0, ["old"])
+        expectEqual(source.last("app-task-unarchive")?["part"] as? String, "old")
+        expectEqual(seen.1, [])
+        expect(source.types().contains("app-board"))
+    },
+    test("should keep every profile of the full board in the menu after one is picked") {
+        let source = FakeSource()
+        var out: ([String], String?) = ([], nil)
+        run {
+            let store = await opened(source)
+            source.replies["app-board"] = boardReply(next: ["only"])
+            await store.load(profile: "polycurio")
+            out = (store.profiles, store.profile)
+        }
+        expectEqual(out.0, ["work"])
+        expectEqual(out.1, "polycurio")
+    },
 ]

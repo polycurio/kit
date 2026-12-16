@@ -17,12 +17,20 @@ public final class TasksStore: ObservableObject {
     @Published public private(set) var offline = false
     @Published public private(set) var error: String?
     @Published public private(set) var canUndo = false
+    /// Archived top-level tasks, latest first, after `loadArchived()`.
+    @Published public private(set) var archived: [BoardCard] = []
+    /// The profile the board shows; nil for every profile.
+    @Published public private(set) var profile: String?
+    /// Every profile with a task, as the last full board (every profile) listed them, for the profile menu.
+    @Published public private(set) var profiles: [String] = []
+
+    /// Today as a local calendar day, the unit deadlines are kept in.
+    public var today: Int { localDay(Date()) }
 
     private struct Inverse { let type: String; let body: [String: Any] }
 
     private let source: TasksSource
     private let cache: URL
-    private var profile: String?
     private var inverses: [Inverse] = []
 
     public init(source: TasksSource, cache: URL) {
@@ -43,8 +51,8 @@ public final class TasksStore: ObservableObject {
         page = fresh
     }
 
-    public func create(title: String, deadline: Int?, ongoing: Bool) async -> Bool {
-        var body: [String: Any] = ["title": title, "ongoing": ongoing]
+    public func create(title: String, deadline: Int?, ongoing: Bool, priority: Int = 2) async -> Bool {
+        var body: [String: Any] = ["title": title, "ongoing": ongoing, "priority": priority]
         if let deadline { body["deadline"] = deadline }
         return await edit("app-task-create", body)
     }
@@ -59,6 +67,18 @@ public final class TasksStore: ObservableObject {
     }
 
     public func keep(_ id: String) async { await edit("app-task-keep", ["part": id]) }
+
+    public func loadArchived() async {
+        var body: [String: Any] = [:]
+        if let profile { body["profile"] = profile }
+        guard let reply = await call("app-board-archived", body), let cards: [BoardCard] = decode(reply, "cards") else { return }
+        archived = cards
+    }
+
+    public func restore(_ id: String) async {
+        guard await edit("app-task-unarchive", ["part": id]) else { return }
+        await loadArchived()
+    }
 
     public func demoteP0() async {
         guard let oldest = board?.p0?.oldest else { return }
@@ -163,6 +183,7 @@ public final class TasksStore: ObservableObject {
         if let profile { body["profile"] = profile }
         guard let reply = await call("app-board", body), let fresh: Board = decode(reply, "board") else { return }
         board = fresh
+        if profile == nil { profiles = Array(Set(fresh.allCards.map(\.profile).filter { !$0.isEmpty })).sorted() }
         if let data = try? JSONEncoder().encode(fresh) { try? data.write(to: cache, options: .atomic) }
     }
 
