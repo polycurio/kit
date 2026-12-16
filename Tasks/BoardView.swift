@@ -312,6 +312,9 @@ private struct DropColumn<Content: View>: View {
     }
 }
 
+/// A card's last row (tag, "Blocks N") is drawn only when it has something to say.
+func cardFootShows(_ c: BoardCard) -> Bool { (c.blocks > 0 && !c.done) || c.tag != nil }
+
 /// A task on the board: its colour as a stripe, title, priority, tag, deadline (red or orange when it presses) and how
 /// many tasks it blocks.
 struct CardView: View {
@@ -321,36 +324,34 @@ struct CardView: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        HStack(spacing: 0) {
-            if let colour = taskColour(card.colour) { colour.frame(width: 4) }
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if card.done {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.system(size: 11))
-                    }
-                    Text(card.title).font(.system(size: 13, weight: .medium)).lineLimit(3)
-                        .foregroundStyle(card.done ? .secondary : .primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if card.done {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.system(size: 11))
                 }
-                if !card.done {
-                    HStack(spacing: 8) {
-                        PriorityChip(priority: card.priority)
-                        DeadlineLabel(card: card, today: today)
-                        Spacer(minLength: 0)
-                    }
-                }
-                if card.blocks > 0 || card.tag != nil {
-                    HStack(spacing: 8) {
-                        if let tag = card.tag { Text(tag).lineLimit(1).truncationMode(.tail) }
-                        Spacer(minLength: 0)
-                        if card.blocks > 0 && !card.done { Label("Blocks \(card.blocks)", systemImage: "arrow.turn.down.right").labelStyle(.titleAndIcon) }
-                    }
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(card.title).font(.system(size: 13, weight: .medium)).lineLimit(3)
+                    .foregroundStyle(card.done ? .secondary : .primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if !card.done {
+                HStack(spacing: 8) {
+                    PriorityChip(priority: card.priority)
+                    DeadlineLabel(card: card, today: today)
+                    Spacer(minLength: 0)
                 }
             }
-            .padding(.horizontal, 10).padding(.vertical, 9)
+            if cardFootShows(card) {
+                HStack(spacing: 8) {
+                    if let tag = card.tag { Text(tag).lineLimit(1).truncationMode(.tail) }
+                    Spacer(minLength: 0)
+                    if card.blocks > 0 && !card.done { Label("Blocks \(card.blocks)", systemImage: "arrow.turn.down.right").labelStyle(.titleAndIcon) }
+                }
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
         }
+        .padding(.leading, 13).padding(.trailing, 10).padding(.vertical, 9)
         .background(Color(nsColor: .controlBackgroundColor), in: shape)
+        .overlay(alignment: .leading) { if let colour = taskColour(card.colour) { colour.frame(width: 4) } }
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.primary.opacity(hover ? 0.18 : 0.08)))
         .shadow(color: .black.opacity(0.06), radius: 1.5, y: 1)

@@ -1,5 +1,8 @@
 import SwiftUI
 
+/// Create works once there is a title and a date or Ongoing, and not again while one is being made.
+func createAllowed(title: String, deadline: DeadlineChoice, saving: Bool) -> Bool { !saving && canCreate(title: title, deadline: deadline) }
+
 /// A new task: its title, then a date or Ongoing (Create waits for one), then its priority (P2 unless he picks).
 /// It goes to Next; core refuses it with its own line when it can't be made, and that line shows here.
 public struct NewTaskSheet: View {
@@ -25,7 +28,7 @@ public struct NewTaskSheet: View {
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 14))
                 .focused($titleFocused)
-                .onSubmit { if canCreate(title: title, deadline: deadline) { create() } }
+                .onSubmit { if createAllowed(title: title, deadline: deadline, saving: saving) { create() } }
             section("Deadline") { DeadlinePicker(choice: $deadline, today: store.today) }
             section("Priority") {
                 Picker("Priority", selection: $priority) {
@@ -43,7 +46,7 @@ public struct NewTaskSheet: View {
                 Button("Cancel", action: close).keyboardShortcut(.cancelAction)
                 Button(saving ? "Creating…" : "Create", action: create)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!canCreate(title: title, deadline: deadline) || saving)
+                    .disabled(!createAllowed(title: title, deadline: deadline, saving: saving))
             }
         }
         .padding(20)

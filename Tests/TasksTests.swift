@@ -387,4 +387,30 @@ let tasksTests: [TestCase] = [
         expectEqual(out.0, ["work"])
         expectEqual(out.1, "polycurio")
     },
+    test("should save a changed tag and nothing when the tag is unchanged when the field loses focus") {
+        expectEqual(tagToSave("  kit ", was: nil), "kit")
+        expectEqual(tagToSave("kit", was: "kit"), nil)
+        expectEqual(tagToSave(" ", was: nil), nil)
+        expectEqual(tagToSave("", was: "kit"), "")
+    },
+    test("should say not saved and keep editing when a description save failed") {
+        expectEqual(afterSave(error: nil), .saved)
+        expectEqual(afterSave(error: "metis isn't running"), .failed)
+        expectEqual(DescriptionSave.failed.line, "Not saved")
+        expectEqual(DescriptionSave.saving.line, "Saving…")
+        expect(doneLeavesEditing(.saved))
+        expect(!doneLeavesEditing(.failed))
+        expect(!doneLeavesEditing(.saving))
+    },
+    test("should refuse a second create when one is already being made") {
+        expect(createAllowed(title: "Ship it", deadline: .ongoing, saving: false))
+        expect(!createAllowed(title: "Ship it", deadline: .ongoing, saving: true))
+        expect(!createAllowed(title: "Ship it", deadline: .none, saving: false))
+    },
+    test("should draw a card's last row only when it has a tag or blocks open work") {
+        expect(!cardFootShows(BoardCard(id: "a", done: true, blocks: 2)))
+        expect(cardFootShows(BoardCard(id: "a", blocks: 2)))
+        expect(cardFootShows(BoardCard(id: "a", done: true, tag: "kit")))
+        expect(!cardFootShows(BoardCard(id: "a")))
+    },
 ]

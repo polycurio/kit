@@ -12,6 +12,30 @@ public struct TaskAction {
     }
 }
 
+/// Where the description's last save stands.
+enum DescriptionSave: Equatable {
+    case saved, saving, failed
+    var line: String {
+        switch self {
+        case .saved: "Saved"
+        case .saving: "Saving…"
+        case .failed: "Not saved"
+        }
+    }
+}
+
+/// A save that came back with an error did not store the text.
+func afterSave(error: String?) -> DescriptionSave { error == nil ? .saved : .failed }
+
+/// Done closes the editor only once the text is stored; otherwise it tries again and the draft stays.
+func doneLeavesEditing(_ s: DescriptionSave) -> Bool { s == .saved }
+
+/// The tag to send for what he typed: trimmed, or nil when it is what the task already has (empty clears it).
+func tagToSave(_ draft: String, was: String?) -> String? {
+    let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    return t == (was ?? "") ? nil : t
+}
+
 /// One task: its title and the app's actions, its fields in a row (priority, deadline, colour, tag), its description as
 /// Markdown, edited in place and saved 600 ms after he stops typing, then the graph the app passes in.
 public struct TaskPageView: View {
@@ -21,12 +45,15 @@ public struct TaskPageView: View {
 
     @State private var draft = ""
     @State private var editing = false
-    @State private var saved = true
+    @State private var save = DescriptionSave.saved
     @State private var saveTask: Task<Void, Never>?
     @State private var deadlineOpen = false
     @State private var colourOpen = false
     @State private var tag = ""
+    /// The task the tag field was filled from, so a tag typed there is saved to it even after the page moves on.
+    @State private var tagTask: BoardCard?
     @FocusState private var editorFocused: Bool
+    @FocusState private var tagFocused: Bool
     @Environment(\.tokens) private var tokens
 
     /// How long after the last key the description is saved.
@@ -54,9 +81,17 @@ public struct TaskPageView: View {
                 }
             }
             .onAppear { reset(page) }
-            .onChange(of: page.task.id) { reset(page) }
+            .onChange(of: page.task.id) {
+                commitTag()
+                reset(page)
+            }
             .onChange(of: page.description) { if !editing { draft = page.description } }
-            .onChange(of: page.task.tag) { tag = page.task.tag ?? "" }
+            .onChange(of: page.task.tag) {
+                guard tagTask?.id == page.task.id else { return }
+                tagTask = page.task
+                if !tagFocused { tag = page.task.tag ?? "" }
+            }
+            .onDisappear { commitTag() }
         } else {
             VStack(spacing: 8) {
                 if store.offline {
@@ -73,8 +108,9 @@ public struct TaskPageView: View {
     private func reset(_ page: TaskPage) {
         draft = page.description
         tag = page.task.tag ?? ""
+        tagTask = page.task
         editing = false
-        saved = true
+        save = .saved
     }
 
     // MARK: Title and fields
@@ -121,7 +157,9 @@ public struct TaskPageView: View {
                 TextField("Add a tag", text: $tag)
                     .textFieldStyle(.plain).font(.system(size: 12))
                     .frame(minWidth: 70, maxWidth: 140)
-                    .onSubmit { commitTag(task) }
+                    .focused($tagFocused)
+                    .onSubmit { commitTag() }
+                    .onChange(of: tagFocused) { if !tagFocused { commitTag() } }
             }
             Spacer(minLength: 0)
             field("Made") { Text(dayLabel(localDay(Date(timeIntervalSince1970: task.created)))).font(.system(size: 12)).foregroundStyle(.secondary) }
@@ -172,7 +210,11 @@ public struct TaskPageView: View {
                 Text("Description").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 Spacer()
                 if editing {
-                    Text(saved ? "Saved" : "Saving…").note()
+                    if save == .failed {
+                        Text(save.line).font(.system(size: 11)).foregroundStyle(.orange)
+                    } else {
+                        Text(save.line).note()
+                    }
                     Button("Done") { finish(page.task.id) }.buttonStyle(.link).font(.system(size: 12, weight: .medium))
                 } else if !draft.isEmpty {
                     Button("Edit") { startEditing() }.buttonStyle(.link).font(.system(size: 12))
@@ -210,25 +252,29 @@ public struct TaskPageView: View {
 
     private func schedule(_ id: String) {
         guard editing else { return }
-        saved = false
+        save = .saving
         saveTask?.cancel()
         let text = draft
         saveTask = Task {
             try? await Task.sleep(nanoseconds: Self.saveDelay)
             guard !Task.isCancelled else { return }
             await store.set(id, ["description": text])
-            if draft == text { saved = store.error == nil }
+            if draft == text { save = afterSave(error: store.error) }
         }
     }
 
+    /// Done: closes at once when the text is stored; otherwise saves now and closes only if that worked.
     private func finish(_ id: String) {
-        if !saved {
-            saveTask?.cancel()
-            let text = draft
-            Task { await store.set(id, ["description": text]) }
+        guard !doneLeavesEditing(save) else { return editing = false }
+        saveTask?.cancel()
+        let text = draft
+        save = .saving
+        saveTask = Task {
+            await store.set(id, ["description": text])
+            guard draft == text else { return }
+            save = afterSave(error: store.error)
+            if doneLeavesEditing(save) { editing = false }
         }
-        editing = false
-        saved = true
     }
 
     // MARK: Edits
@@ -249,9 +295,11 @@ public struct TaskPageView: View {
         colourOpen = false
     }
 
-    private func commitTag(_ task: BoardCard) {
-        let t = tag.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard t != (task.tag ?? "") else { return }
+    /// Saves what he typed in the tag field to the task it was filled from: on Return, when the field loses focus, and
+    /// when the page moves to another task or closes.
+    private func commitTag() {
+        guard let task = tagTask, let t = tagToSave(tag, was: task.tag) else { return }
+        tagTask?.tag = t.isEmpty ? nil : t
         set(task.id, ["tag": t])
     }
 }
