@@ -331,12 +331,13 @@ let tasksTests: [TestCase] = [
         expect(canCreate(title: "Ship it", deadline: .ongoing))
         expect(canCreate(title: "Ship it", deadline: .date(20810)))
     },
-    test("should fold to one list when four columns would be under 200 points") {
+    test("should fold to one list when four columns would be under 180 points") {
         expect(boardFolds(width: 623), "Noema's board area")
         expect(boardFolds(width: 420))
         expect(!boardFolds(width: 1000))
-        expect(!boardFolds(width: 868))
-        expect(boardFolds(width: 867))
+        expect(!boardFolds(width: 803), "ergon's board area at its default window")
+        expect(!boardFolds(width: 788))
+        expect(boardFolds(width: 787))
     },
     test("should show a dropped card in its new column at once and leave the others where they are") {
         let board = Board(columns: ["now": [BoardCard(id: "a", column: .now)], "next": [BoardCard(id: "b"), BoardCard(id: "c")]])

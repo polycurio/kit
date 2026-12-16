@@ -4,7 +4,7 @@ import SwiftUI
 // warning, tomorrow's archive notice and, on the 1st, the month's report.
 
 /// The narrowest a column may be before the board folds; under it a card's deadline has no room.
-let boardColumnMinWidth: CGFloat = 200
+let boardColumnMinWidth: CGFloat = 180
 
 /// The columns fold into one list with a header per column when four columns, after the board's margins (16 each
 /// side) and gaps (12 between), would each be narrower than `boardColumnMinWidth`.
