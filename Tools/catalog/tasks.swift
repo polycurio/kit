@@ -124,8 +124,9 @@ private func graphFixture(root: String, title: String) -> [GraphNode] {
         ("tasks-page-wide", AnyView(TaskPageView(store: paged, graph: AnyView(graph()), extraActions: actions).frame(width: 1000, height: 900))),
         ("tasks-page-narrow", AnyView(TaskPageView(store: paged, graph: AnyView(graph()), extraActions: actions).frame(width: 480, height: 900))),
         ("tasks-graph-wide", AnyView(graph(.done("s1")).frame(width: 1000, height: 560))),
-        ("tasks-graph-narrow", AnyView(graph(toast: "Card moved").frame(width: 480, height: 520))),
+        ("tasks-graph-narrow", AnyView(graph(toast: "Subtask moved under “Hook the board into Noema and move the old to-dos”").frame(width: 480, height: 520))),
         ("tasks-graph-note", AnyView(graph(.editNote("n2")).frame(width: 760, height: 480))),
-        ("tasks-graph-add-chat", AnyView(ChatPicker(choices: choices) { _ in }.padding(14))),
+        ("tasks-graph-add-chat", AnyView(ChatPicker(choices: choices, failed: nil) { _ in }.padding(14))),
+        ("tasks-graph-add-chat-offline", AnyView(ChatPicker(choices: nil, failed: TasksStore.offlineLine) { _ in }.padding(14))),
     ]
 }

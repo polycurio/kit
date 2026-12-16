@@ -135,9 +135,10 @@ public final class TasksStore: ObservableObject {
 
     /// The chats he can add to the open task: loose ones first, then other tasks' chats, each named as core names it.
     /// Names of other tasks' chats come from today's chats; when those can't be read, only the loose ones are listed.
-    public func chatChoices() async -> [ChatChoice] {
+    /// Nil when core can't be reached or read (`error` says why).
+    public func chatChoices() async -> [ChatChoice]? {
         guard let mine = page.map({ Set($0.nodes.filter { $0.kind == .chat }.map { $0.session ?? $0.id }) }),
-              let reply = await call("app-tasks", [:]), let view: ChatChoice.View = decode(reply, "view") else { return [] }
+              let reply = await call("app-tasks", [:]), let view: ChatChoice.View = decode(reply, "view") else { return nil }
         let loose = view.unplaced.filter { !mine.contains($0.sessionId) }.map { ChatChoice(session: $0.sessionId, name: $0.name, part: nil, task: nil) }
         let looseIDs = Set(loose.map(\.session))
         guard let data = try? await source.request("app-today", [:]),

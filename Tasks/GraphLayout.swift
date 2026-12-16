@@ -128,18 +128,30 @@ public struct MapTile: Equatable, Identifiable, Sendable {
 
 /// The cards laid out once per change of cards; panning and zooming only move the drawn area over it. A card with a
 /// place in `saved` (one he dragged) sits there; the rest keep their places in the tidy tree, so dragging one card
-/// never moves the others.
+/// never moves the others. A card with `room` (an open list under it) takes that much more height in the tree, so the
+/// cards below move down; the room is in `rooms`, the card keeps its own size.
 public struct MapLaidOut: Equatable, Sendable {
     public var cards: [TreeItem] = []
     public var frames: [String: CGRect] = [:]
+    public var rooms: [String: CGRect] = [:]
     public var bounds: CGRect = .null
     public var tiles: [MapTile] = []
 
-    public init(cards: [TreeItem] = [], saved: [String: CGPoint] = [:], tile: CGFloat = 480) {
+    public init(cards: [TreeItem] = [], saved: [String: CGPoint] = [:], room: [String: CGFloat] = [:], tile: CGFloat = 480) {
         self.cards = cards
-        frames = layoutTree(cards, gapX: 56, gapY: 10)
+        let sized = room.isEmpty ? cards : cards.map { c in
+            room[c.id].map { TreeItem(id: c.id, parent: c.parent, size: CGSize(width: c.size.width, height: c.size.height + $0)) } ?? c
+        }
+        frames = layoutTree(sized, gapX: 56, gapY: 10)
         for (id, at) in saved { frames[id]?.origin = at }
+        for (id, extra) in room {
+            guard var f = frames[id] else { continue }
+            f.size.height -= extra
+            frames[id] = f
+            rooms[id] = CGRect(x: f.minX, y: f.maxY, width: f.width, height: extra)
+        }
         bounds = frames.values.reduce(CGRect.null) { $0.union($1) }
+        for r in rooms.values { bounds = bounds.union(r) }
         var byKey: [String: MapTile] = [:], order: [String] = []
         for c in cards {
             guard let f = frames[c.id] else { continue }
@@ -237,8 +249,9 @@ public func graphCardSize(_ node: GraphNode) -> CGSize {
 }
 
 /// A task's graph laid out: the task first, then its cards in core's order. A card whose parent is not on the graph hangs
-/// under the task. Places he dragged cards to (`saved`, by card id) win; never-dragged cards get the tidy tree.
-public func graphLayout(_ nodes: [GraphNode], root: String, saved: [String: CGPoint]) -> MapLaidOut {
+/// under the task. Places he dragged cards to (`saved`, by card id) win; never-dragged cards get the tidy tree. An open
+/// card (its done list or note field showing) gets `room` for it below, by card id.
+public func graphLayout(_ nodes: [GraphNode], root: String, saved: [String: CGPoint], room: [String: CGFloat] = [:]) -> MapLaidOut {
     var ids = Set<String>(minimumCapacity: nodes.count)
     for n in nodes { ids.insert(n.id) }
     var items: [TreeItem] = []
@@ -248,7 +261,7 @@ public func graphLayout(_ nodes: [GraphNode], root: String, saved: [String: CGPo
         let parent = n.parent != n.id && ids.contains(n.parent) ? n.parent : (ids.contains(root) ? root : nil)
         items.append(TreeItem(id: n.id, parent: parent, size: graphCardSize(n)))
     }
-    return MapLaidOut(cards: items, saved: saved)
+    return MapLaidOut(cards: items, saved: saved, room: room)
 }
 
 /// The task card a dragged chat or subtask is let go over (`point` in the graph), when letting go there would move it:
@@ -299,3 +312,21 @@ public func graphRemoveTitle(_ node: GraphNode) -> String? {
     case .task: node.parent.isEmpty ? nil : "Delete subtask"
     }
 }
+
+/// What a scroll or a pinch over the graph does.
+public enum GraphScroll: Equatable { case pass, pan, zoom }
+
+/// A pinch or ⌘-scroll zooms the graph. A plain scroll pans it only when the graph fills its own pane; inside a page
+/// that scrolls (`embedded`), it scrolls the page, and dragging the background pans. Only the part of the graph in
+/// sight (`visible`) takes events.
+public func graphScroll(at point: CGPoint, visible: CGRect, embedded: Bool, magnify: Bool, command: Bool) -> GraphScroll {
+    guard visible.contains(point) else { return .pass }
+    if magnify || command { return .zoom }
+    return embedded ? .pass : .pan
+}
+
+/// About how wide the zoom controls at the graph's bottom right are.
+public let graphControlsWidth: CGFloat = 140
+
+/// The widest the Undo toast at the graph's bottom left may be: clear of the zoom controls, never over 340.
+public func graphToastWidth(_ width: CGFloat) -> CGFloat { max(0, min(340, width - graphControlsWidth - 44)) }

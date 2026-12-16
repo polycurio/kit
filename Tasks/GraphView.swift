@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 
 /// A task's graph on its page: the task, its subtasks, chats and notes, laid out as a tidy tree left to right, with the
-/// places he dragged cards to kept. Pan and zoom as on ergon's map: scroll or drag the background to pan; pinch,
-/// ⌘-scroll or ⌘+ / ⌘− to zoom around the pointer; ⌘0 fits the graph. Drag a card to move it (saved once, on release);
+/// places he dragged cards to kept. Drag the background to pan; pinch, ⌘-scroll or ⌘+ / ⌘− zoom around the pointer; ⌘0
+/// fits the graph. A plain scroll pans the graph only when it fills its own pane, as ergon's map did; on a page that
+/// scrolls (the task page) it scrolls the page. An open done list or note field makes room: the cards below move down. Drag a card to move it (saved once, on release);
 /// let a chat go on a task card to move it into that task, a subtask to put it under that task. A card's menu colours
 /// or removes it and holds the app's actions; the toolbar adds a note, a subtask or a chat. Every edit offers Undo.
 public struct GraphView: View {
@@ -23,6 +24,12 @@ public struct GraphView: View {
     @State private var adding: GraphAdd?
     @State private var draft = ""
     @State private var choices: [ChatChoice]?
+    @State private var choicesFailed: String?
+    /// The open card's list or note field, by card id: its height on the graph, so the cards below move down.
+    @State private var room: [String: CGFloat] = [:]
+    /// Counts changes of the page or of cards he let go; only these fit the camera again, not a list opening.
+    @State private var shape = 0
+    @State private var width: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(store: TasksStore, page: TaskPage, actions: [TaskAction]) {
@@ -45,30 +52,33 @@ public struct GraphView: View {
 
     public var body: some View {
         let current = self.current
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        GraphCanvas(laid: laid, version: version, nodes: byID, order: current.nodes, root: current.task.id, edits: edits,
-                    startPanel: startPanel)
-            .background(shape.fill(Color.primary.opacity(0.03)))
-            .clipShape(shape)
+        let outline = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        GraphCanvas(laid: laid, version: version, fitKey: shape, nodes: byID, order: current.nodes, root: current.task.id,
+                    edits: edits, startPanel: startPanel, room: { if $0 != room { room = $0 } })
+            .background(outline.fill(Color.primary.opacity(0.03)))
+            .clipShape(outline)
             .overlay(alignment: .top) { toolbar.padding(10) }
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: .bottomLeading) {
                 if let toast {
-                    UndoToast(line: toast) {
+                    UndoToast(line: toast, cap: graphToastWidth(width), alignment: .leading) {
                         self.toast = nil
                         Task { await store.undo() }
                     }
+                    .padding(.leading, 14)
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .padding(.horizontal, 20).padding(.bottom, 20)
-            .onChange(of: current, initial: true) { relayout(current) }
-            .onChange(of: local) { relayout(current) }
+            .onChange(of: current, initial: true) { shape += 1; relayout(current) }
+            .onChange(of: local) { shape += 1; relayout(current) }
+            .onChange(of: room) { relayout(current) }
     }
 
     private func relayout(_ p: TaskPage) {
         var saved = [String: CGPoint](minimumCapacity: p.layout.count + local.count)
         for (id, at) in p.layout { saved[id] = CGPoint(x: at.x, y: at.y) }
         saved.merge(local) { _, mine in mine }
-        laid = graphLayout(p.nodes, root: p.task.id, saved: saved)
+        laid = graphLayout(p.nodes, root: p.task.id, saved: saved, room: room)
         byID = Dictionary(p.nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         version += 1
     }
@@ -156,7 +166,12 @@ public struct GraphView: View {
             adding = kind
             if kind == .chat {
                 choices = nil
-                Task { choices = await store.chatChoices() }
+                choicesFailed = nil
+                Task {
+                    let found = await store.chatChoices()
+                    if found == nil { choicesFailed = store.error ?? TasksStore.offlineLine }
+                    choices = found
+                }
             }
         } label: {
             Group {
@@ -188,7 +203,7 @@ public struct GraphView: View {
                 Button("Add subtask", action: addSubtask).glassButton(prominent: true).disabled(trimmed.isEmpty)
             }
         case .chat:
-            ChatPicker(choices: choices) { c in
+            ChatPicker(choices: choices, failed: choicesFailed) { c in
                 adding = nil
                 run("Chat added") { await store.addChat(c) }
             }
@@ -214,17 +229,20 @@ public struct GraphView: View {
 
 enum GraphAdd { case note, subtask, chat }
 
-/// The chats he can add: loose ones say so, others name the task they are in.
+/// The chats he can add: loose ones say so, others name the task they are in. `failed` says why there is no list.
 struct ChatPicker: View {
     let choices: [ChatChoice]?
+    var failed: String?
     let pick: (ChatChoice) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Add a chat to this task").font(.system(size: 12, weight: .semibold))
-            if let choices {
+            if let failed {
+                Label(failed, systemImage: "bolt.horizontal.circle").note()
+            } else if let choices {
                 if choices.isEmpty {
-                    Text("Every chat from today is already in a task here.").note()
+                    Text("No chats from today to add.").note()
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 2) {
@@ -281,7 +299,7 @@ struct GraphEdits {
 }
 
 /// What opens under a card: a chat's list of everything done, or the field to add a note to a card or edit one.
-enum GraphPanel: Equatable {
+enum GraphPanel: Hashable {
     case done(String)
     case addNote(String)
     case editNote(String)
@@ -318,11 +336,14 @@ private struct GraphCanvas: View {
 
     let laid: MapLaidOut
     let version: Int
+    let fitKey: Int
     let nodes: [String: GraphNode]
     let order: [GraphNode]
     let root: String
     let edits: GraphEdits
     let startPanel: GraphPanel?
+    /// Asks for room under the open card (its panel's height), or none.
+    let room: ([String: CGFloat]) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scale: CGFloat = 1
     @State private var offset: CGSize = .zero
@@ -335,6 +356,7 @@ private struct GraphCanvas: View {
     @State private var panel: GraphPanel?
     @State private var noteDraft = ""
     @State private var started = false
+    @State private var fitted = 0
     @State private var events = GraphEventBox()
 
     var body: some View {
@@ -346,12 +368,12 @@ private struct GraphCanvas: View {
                     GraphLayer(laid: laid, version: version, cull: cull, nodes: nodes, root: root, lifted: lift?.id,
                                open: panel?.doneCard, cards: cardActions, edits: edits)
                         .equatable()
+                    panelView
                     liftedCard
                 }
                 .scaleEffect(scale, anchor: .topLeading)
                 .offset(offset)
             }
-            Color.clear.overlay(alignment: .topLeading) { panelView }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
@@ -367,10 +389,12 @@ private struct GraphCanvas: View {
             openStart()
         }
         .onChange(of: version) { was, _ in
-            if !moved { fit(animated: was > 1 && !reduceMotion) } else { recull() }
+            if fitKey != fitted && !moved { fit(animated: was > 1 && !reduceMotion) } else { recull() }
+            fitted = fitKey
             if let p = panel, nodes[p.card] == nil { panel = nil }
             openStart()
         }
+        .onChange(of: panel) { _, p in if p == nil { room([:]) } }
     }
 
     // MARK: Camera
@@ -503,9 +527,11 @@ private struct GraphCanvas: View {
 
     // MARK: The panel under a card
 
-    /// A chat's done list, or the note field, under its card at the view's own size whatever the zoom.
+    /// A chat's done list, or the note field, under its card on the graph, as wide as the card. It is measured first
+    /// (unseen), then the layout makes room for it and it shows there, so it never covers a card.
     @ViewBuilder private var panelView: some View {
         if let panel, let node = nodes[panel.card], let f = laid.frames[panel.card] {
+            let placed = laid.rooms[panel.card]
             Group {
                 switch panel {
                 case .done:
@@ -518,14 +544,20 @@ private struct GraphCanvas: View {
                     }
                 }
             }
-            .frame(width: panelWidth(f))
-            .offset(x: min(f.minX * scale + offset.width, size.width - panelWidth(f) - 10),
-                    y: f.maxY * scale + offset.height + 6)
+            .frame(width: f.width)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                let want = (h + Self.panelGap * 2).rounded(.up)
+                if abs((placed?.height ?? 0) - want) > 0.5 { room([panel.card: want]) }
+            }
+            .offset(x: f.minX, y: f.maxY + Self.panelGap)
+            .opacity(placed == nil ? 0 : 1)
+            .allowsHitTesting(placed != nil)
             .transition(.opacity)
+            .id(panel)
         }
     }
 
-    private func panelWidth(_ f: CGRect) -> CGFloat { min(max(f.width * scale, 300), max(size.width - 20, 200)) }
+    static let panelGap: CGFloat = 6
 
     // MARK: Controls
 
@@ -899,16 +931,21 @@ private struct GraphEvents: NSViewRepresentable {
             monitor = nil
         }
 
-        /// Handles the event when it is over the graph; false leaves it to whatever is under the pointer.
+        /// Handles the event when `graphScroll` gives it to the graph; false leaves it to whatever is under the pointer
+        /// (the page that scrolls, when the graph sits in one).
         func take(_ e: NSEvent) -> Bool {
             let p = convert(e.locationInWindow, from: nil)
-            guard bounds.contains(p) else { return false }
-            if e.type == .magnify {
+            let magnify = e.type == .magnify
+            switch graphScroll(at: p, visible: visibleRect, embedded: enclosingScrollView != nil, magnify: magnify,
+                               command: !magnify && e.modifierFlags.contains(.command)) {
+            case .pass:
+                return false
+            case .zoom where magnify:
                 zoom(1 + e.magnification, p)
-            } else if e.modifierFlags.contains(.command) {
+            case .zoom:
                 let dy = e.hasPreciseScrollingDeltas ? e.scrollingDeltaY : e.scrollingDeltaY * 10
                 zoom(exp(dy * 0.01), p)
-            } else {
+            case .pan:
                 let k: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 12
                 pan(CGSize(width: e.scrollingDeltaX * k, height: e.scrollingDeltaY * k))
             }

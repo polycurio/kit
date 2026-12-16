@@ -703,6 +703,41 @@ let graphTests: [TestCase] = [
         let e = laid.visible(in: laid.bounds).edges.first { $0.id == "s1" }!
         expectEqual(e.to, CGPoint(x: 900, y: laid.frames["s1"]!.midY))
     },
+    test("should move the cards below down when a card's list is open") {
+        let shut = graphLayout(graphNodes, root: "t1", saved: [:])
+        let open = graphLayout(graphNodes, root: "t1", saved: [:], room: ["s1": 120])
+        let card = open.frames["s1"]!, room = open.rooms["s1"]!
+        expectEqual(card.size, shut.frames["s1"]?.size, "the card itself keeps its size")
+        expectEqual(room, CGRect(x: card.minX, y: card.maxY, width: card.width, height: 120))
+        for (id, f) in open.frames where id != "s1" { expect(!f.intersects(room), "\(id) is clear of the open list") }
+        expect(open.frames["n1"]!.minY >= shut.frames["n1"]!.minY + 100, "the card below moved down")
+        expectEqual(open.frames["sub"]?.minY, shut.frames["sub"]?.minY, "the card above stayed")
+        expect(open.bounds.contains(room), "the bounds take in the open list")
+        expect(shut.rooms.isEmpty, "no list open, no room")
+    },
+    test("should pan on scroll only when the graph fills its own pane and leave scroll to the page it sits in") {
+        let seen = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let p = CGPoint(x: 100, y: 100)
+        expectEqual(graphScroll(at: p, visible: seen, embedded: false, magnify: false, command: false), .pan)
+        expectEqual(graphScroll(at: p, visible: seen, embedded: true, magnify: false, command: false), .pass)
+        expectEqual(graphScroll(at: p, visible: seen, embedded: true, magnify: false, command: true), .zoom)
+        expectEqual(graphScroll(at: p, visible: seen, embedded: true, magnify: true, command: false), .zoom)
+        expectEqual(graphScroll(at: p, visible: seen, embedded: false, magnify: false, command: true), .zoom)
+    },
+    test("should leave a scroll over the part of the graph scrolled out of sight to whatever is there") {
+        let seen = CGRect(x: 0, y: 200, width: 400, height: 300)
+        for embedded in [true, false] {
+            expectEqual(graphScroll(at: CGPoint(x: 100, y: 50), visible: seen, embedded: embedded, magnify: true, command: false), .pass)
+            expectEqual(graphScroll(at: CGPoint(x: 100, y: 50), visible: seen, embedded: embedded, magnify: false, command: false), .pass)
+        }
+    },
+    test("should keep the undo toast clear of the zoom controls when the graph is narrow") {
+        for width: CGFloat in [320, 440, 600, 1200] {
+            let toast = graphToastWidth(width)
+            expect(toast > 0 && 14 + toast + 14 <= width - graphControlsWidth - 12, "toast fits beside the controls at \(width)")
+        }
+        expect(graphToastWidth(1200) <= 360, "a long line is cut short on a wide graph too")
+    },
     test("should hang a card whose parent is not on the graph under the task when laid out") {
         let nodes = graphNodes + [GraphNode(id: "lost", kind: .note, parent: "gone", title: "Old note")]
         let laid = graphLayout(nodes, root: "t1", saved: [:])
@@ -802,7 +837,7 @@ let graphTests: [TestCase] = [
     },
     test("should list loose chats and other tasks' chats but not this task's when adding a chat") {
         let source = FakeSource()
-        var choices: [ChatChoice] = []
+        var choices: [ChatChoice]?
         run {
             let store = await opened(source)
             source.replies["app-tasks"] = tasksViewReply
@@ -814,14 +849,28 @@ let graphTests: [TestCase] = [
     },
     test("should still list loose chats when the names of other tasks' chats can't be read") {
         let source = FakeSource()
-        var choices: [ChatChoice] = []
+        var choices: [ChatChoice]?
         run {
             let store = await opened(source)
             source.replies["app-tasks"] = tasksViewReply
             source.replies["app-today"] = #"{"type":"error","message":"Today is not available"}"#
             choices = await store.chatChoices()
         }
-        expectEqual(choices.map(\.session), ["u1"])
+        expectEqual(choices?.map(\.session), ["u1"])
+    },
+    test("should give no choices and say metis isn't running when core can't be reached for the chats") {
+        let source = FakeSource()
+        var choices: [ChatChoice]? = []
+        var error: String?, offline: String?
+        run {
+            let store = await opened(source)
+            source.down = true
+            choices = await store.chatChoices()
+            error = store.error
+            offline = TasksStore.offlineLine
+        }
+        expect(choices == nil, "no list, so the picker never says every chat is already placed")
+        expectEqual(error, offline)
     },
     test("should add a chat to the task and undo it back where it was") {
         let source = FakeSource()

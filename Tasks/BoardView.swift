@@ -292,18 +292,22 @@ public struct BoardView: View {
     }
 }
 
-/// What an edit did, with Undo, in a glass capsule at the foot of the board or graph.
+/// What an edit did, with Undo, in a glass capsule at the foot of the board or graph; never wider than `cap` (a long
+/// line is cut short at its end).
 struct UndoToast: View {
     let line: String
+    var cap: CGFloat = 340
+    var alignment: Alignment = .center
     let undo: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
             Text(line).font(.system(size: 12, weight: .medium)).lineLimit(1)
-            Button("Undo", action: undo).buttonStyle(.link).font(.system(size: 12, weight: .semibold))
+            Button("Undo", action: undo).buttonStyle(.link).font(.system(size: 12, weight: .semibold)).fixedSize()
         }
         .padding(.horizontal, 16).padding(.vertical, 9)
         .glassCapsule()
+        .frame(maxWidth: cap, alignment: alignment)
         .padding(.bottom, 18)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
