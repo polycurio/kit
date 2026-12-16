@@ -51,11 +51,11 @@ private func json<T: Encodable>(_ v: T) -> Any { try! JSONSerialization.jsonObje
     - [ ] Hook it into ergon
     - [ ] Hook it into Noema
     """
-    let nodes = [GraphNode(id: "b", kind: .task, title: task.title), GraphNode(id: "s1", kind: .chat, parent: "b", title: "Board views", session: "s1")]
+    let nodes = graphFixture(root: "b", title: task.title)
     var source = FixtureSource(replies: [
         "app-board": ["type": "app-board", "board": json(board)],
         "app-board-archived": ["type": "app-board-archived", "cards": json([archived])],
-        "app-task-page": ["type": "app-task-page", "page": ["task": pageJSON, "nodes": json(nodes), "layout": [String: Any]()]],
+        "app-task-page": ["type": "app-task-page", "page": ["task": pageJSON, "nodes": json(nodes), "layout": ["n1": ["x": 330, "y": -70]]]],
     ])
     source.down = down
     let live = TasksStore(source: source, cache: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("catalog-tasks-\(UUID()).json"))
@@ -77,12 +77,29 @@ private func json<T: Encodable>(_ v: T) -> Any { try! JSONSerialization.jsonObje
     while !finished && Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
 }
 
-private struct GraphPlaceholder: View {
-    var body: some View {
-        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.035))
-            .overlay(Text("The graph goes here").note())
-            .padding(.horizontal, 20).padding(.bottom, 20)
-    }
+/// A task's graph: two subtasks, chats (one with a long done list, one that did nothing yet), coloured cards and notes,
+/// one of them dragged off the tree.
+private func graphFixture(root: String, title: String) -> [GraphNode] {
+    [
+        GraphNode(id: root, kind: .task, title: title, colour: "blue"),
+        GraphNode(id: "sub1", kind: .task, parent: root, title: "Hook the board into ergon", colour: "green"),
+        GraphNode(id: "sub2", kind: .task, parent: root, title: "Hook the board into Noema and move the old to-dos"),
+        GraphNode(id: "s1", kind: .chat, parent: root, title: "Board views", colour: "purple",
+                  last: "Drew the four columns, the archive list and the P0 notice",
+                  done: ["Draw the board → four columns with drag between them", "Archive list → restore works", "P0 notice → says how many and offers a fix",
+                         "Fold columns under 560 points", "feat(tasks): board, new task, archive notice and task page"], session: "s1"),
+        GraphNode(id: "s2", kind: .chat, parent: root, title: "Graph layout", session: "s2"),
+        GraphNode(id: "s3", kind: .chat, parent: "sub1", title: "ergon wiring", last: "Opened the board from ⌘1",
+                  done: ["Open the board from ⌘1", "Task links open the page"], session: "s3"),
+        GraphNode(id: "n1", kind: .note, parent: root, title: "Keep the board under 100 ms from the cache", colour: "yellow"),
+        GraphNode(id: "n2", kind: .note, parent: "s1", title: "Ask whether Done should stop at 20 cards"),
+        GraphNode(id: "n3", kind: .note, parent: "sub2",
+                  title: "Noema's old to-dos move once, on the first open, and only after metis says it took them; if it is down they wait for the next open"),
+    ]
+}
+
+@MainActor private func graphPage(_ store: TasksStore) -> TaskPage {
+    store.page ?? TaskPage(task: BoardCard(id: "b"))
 }
 
 @MainActor func taskPages() -> [(String, AnyView)] {
@@ -91,6 +108,12 @@ private struct GraphPlaceholder: View {
     let offline = fixtureStore(down: true)
     let today = localDay(Date())
     let actions = [TaskAction(title: "Open in ergon") { _ in }]
+    func graph(_ panel: GraphPanel? = nil, toast: String? = nil) -> GraphView {
+        GraphView(store: paged, page: graphPage(paged), actions: actions, startPanel: panel, toast: toast)
+    }
+    let choices = [ChatChoice(session: "u1", name: "Look at the reading overlay", part: nil, task: nil),
+                   ChatChoice(session: "u2", name: "Tidy the kit's catalog", part: nil, task: nil),
+                   ChatChoice(session: "s9", name: "Monthly report page", part: "d", task: "Write the monthly report page")]
     return [
         ("tasks-board-wide", AnyView(BoardView(store: store, open: { _ in }, profileNames: ["work": "Work", "polycurio": "polycurio"]).frame(width: 1100, height: 720))),
         ("tasks-board-narrow", AnyView(BoardView(store: store, open: { _ in }).frame(width: 420, height: 980))),
@@ -98,7 +121,11 @@ private struct GraphPlaceholder: View {
         ("tasks-archive", AnyView(ArchiveList(store: store).frame(width: 700, height: 240))),
         ("tasks-new", AnyView(NewTaskSheet(store: store) {})),
         ("tasks-deadline-picked", AnyView(DeadlinePicker(choice: .constant(.date(today + 3)), today: today).padding(14).frame(width: 350))),
-        ("tasks-page-wide", AnyView(TaskPageView(store: paged, graph: AnyView(GraphPlaceholder()), extraActions: actions).frame(width: 1000, height: 760))),
-        ("tasks-page-narrow", AnyView(TaskPageView(store: paged, graph: AnyView(GraphPlaceholder()), extraActions: actions).frame(width: 480, height: 820))),
+        ("tasks-page-wide", AnyView(TaskPageView(store: paged, graph: AnyView(graph()), extraActions: actions).frame(width: 1000, height: 900))),
+        ("tasks-page-narrow", AnyView(TaskPageView(store: paged, graph: AnyView(graph()), extraActions: actions).frame(width: 480, height: 900))),
+        ("tasks-graph-wide", AnyView(graph(.done("s1")).frame(width: 1000, height: 560))),
+        ("tasks-graph-narrow", AnyView(graph(toast: "Card moved").frame(width: 480, height: 520))),
+        ("tasks-graph-note", AnyView(graph(.editNote("n2")).frame(width: 760, height: 480))),
+        ("tasks-graph-add-chat", AnyView(ChatPicker(choices: choices) { _ in }.padding(14))),
     ]
 }

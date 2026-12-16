@@ -159,3 +159,35 @@ public struct TaskPage: Decodable, Equatable, Sendable {
                   nodes: c.value(.nodes, []), layout: c.value(.layout, [:]))
     }
 }
+
+/// A chat he can add to a task: a loose one (`part` nil) or one in another task (`part`, its title in `task`).
+public struct ChatChoice: Equatable, Identifiable, Sendable {
+    public var session: String
+    public var name: String
+    public var part: String?
+    public var task: String?
+    public var id: String { session }
+
+    public init(session: String, name: String, part: String?, task: String?) {
+        self.session = session; self.name = name; self.part = part; self.task = task
+    }
+
+    /// What `app-tasks` and `app-today` say that the picker needs.
+    struct View: Decodable {
+        struct Row: Decodable { var id: String; var title: String }
+        struct Loose: Decodable { var sessionId: String; var name: String }
+        var tasks: [Row]
+        var unplaced: [Loose]
+        var links: [String: String]
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            tasks = c.value(.tasks, []); unplaced = c.value(.unplaced, []); links = c.value(.links, [:])
+        }
+        enum CodingKeys: String, CodingKey { case tasks, unplaced, links }
+    }
+    struct TodayReply: Decodable {
+        struct Chat: Decodable { var sessionId: String; var name: String }
+        struct Today: Decodable { var chats: [Chat] }
+        var today: Today
+    }
+}

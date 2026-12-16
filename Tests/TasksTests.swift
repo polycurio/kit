@@ -414,3 +414,468 @@ let tasksTests: [TestCase] = [
         expect(!cardFootShows(BoardCard(id: "a")))
     },
 ]
+
+// MARK: The task graph: layout, camera and editing (Task 7)
+
+private func treeItem(_ id: String, _ parent: String? = nil, w: CGFloat = 100, h: CGFloat = 20) -> TreeItem {
+    TreeItem(id: id, parent: parent, size: CGSize(width: w, height: h))
+}
+
+private func overlaps(_ a: CGRect, _ b: CGRect) -> Bool { a.intersects(b) && !a.intersection(b).isEmpty }
+
+/// A task card and a chat card as ergon's map sized them, for the tests moved from it.
+private func taskItem(_ id: String, _ parent: String? = nil) -> TreeItem { treeItem(id, parent, w: 264, h: 50) }
+private func chatItem(_ id: String, _ parent: String?) -> TreeItem { treeItem(id, parent, w: 244, h: 44) }
+
+/// 2000 nodes shaped like a busy map: 40 tasks with subtasks, chats under each and a few notes, one long chain.
+private func bigTree() -> [TreeItem] {
+    var items: [TreeItem] = []
+    for t in 0..<40 {
+        items.append(treeItem("t\(t)", nil, w: 180, h: 44))
+        for s in 0..<4 { items.append(treeItem("t\(t)-\(s)", "t\(t)", w: 160, h: 44)) }
+    }
+    var n = 0
+    while items.count < 1900 {
+        let task = "t\(n % 40)-\(n % 4)"
+        items.append(treeItem("c\(n)", task, w: 150, h: CGFloat(30 + n % 3 * 10)))
+        if n % 5 == 0 { items.append(treeItem("n\(n)", "c\(n)", w: 120, h: 28)) }
+        n += 1
+    }
+    var up = "t0"
+    while items.count < 2000 { let id = "d\(items.count)"; items.append(treeItem(id, up)); up = id }
+    return items
+}
+
+/// A task's graph: the task, a subtask with a chat, two chats and notes on the task and on a chat.
+private let graphNodes: [GraphNode] = [
+    GraphNode(id: "t1", kind: .task, title: "Login"),
+    GraphNode(id: "sub", kind: .task, parent: "t1", title: "Form"),
+    GraphNode(id: "s1", kind: .chat, parent: "t1", title: "Chat one", session: "s1"),
+    GraphNode(id: "s2", kind: .chat, parent: "sub", title: "Chat two", session: "s2"),
+    GraphNode(id: "subsub", kind: .task, parent: "sub", title: "Field"),
+    GraphNode(id: "n1", kind: .note, parent: "t1", title: "Ask Raj"),
+    GraphNode(id: "n2", kind: .note, parent: "s1", title: "Keep it light"),
+]
+
+/// 300 cards: the task, 20 subtasks, 200 chats spread over them and 79 notes.
+private func graphOf300() -> [GraphNode] {
+    var nodes = [GraphNode(id: "t", kind: .task, title: "Root")]
+    for s in 0..<20 { nodes.append(GraphNode(id: "sub\(s)", kind: .task, parent: "t", title: "Subtask \(s)")) }
+    for c in 0..<200 { nodes.append(GraphNode(id: "c\(c)", kind: .chat, parent: c % 3 == 0 ? "t" : "sub\(c % 20)", title: "Chat \(c)", last: "Did a thing", session: "c\(c)")) }
+    for n in 0..<79 { nodes.append(GraphNode(id: "n\(n)", kind: .note, parent: "c\(n)", title: "Note \(n)")) }
+    return nodes
+}
+
+private let tasksViewReply = #"""
+{"type":"app-tasks","view":{"tasks":[{"id":"t1","title":"Login"},{"id":"t9","title":"Billing"}],
+"unplaced":[{"sessionId":"u1","name":"Loose chat","cwd":"/x","profile":"work","since":5}],
+"links":{"s1":"t1","s9":"t9"},"setup":false}}
+"""#
+
+private let todayReply = #"""
+{"type":"app-today","today":{"agent":"up","needsYou":[],"chats":[
+{"sessionId":"s1","name":"Chat","place":"kit","status":"idle","since":1},
+{"sessionId":"u1","name":"loose-1","place":"kit","status":"idle","since":5},
+{"sessionId":"s9","name":"Invoice totals","place":"billing","status":"working","since":3}]}}
+"""#
+
+let graphTests: [TestCase] = [
+    // moved from ergon's map (TaskMapTests): what is drawn near the view, and the camera
+    test("should draw only the cards and edges near the view when the map is big") {
+        let laid = MapLaidOut(cards: [taskItem("T")] + (0..<300).map { chatItem("c\($0)", "T") })
+        let near = laid.visible(in: CGRect(x: 0, y: 0, width: 800, height: 600))
+        expect(near.cards.count < 40, "only the cards near the top: \(near.cards.count)")
+        expect(near.cards.contains { $0.id == "c0" }, "the first chat is near")
+        expectEqual(near.edges.count, near.cards.count - (near.cards.contains { $0.id == "T" } ? 1 : 0))
+        let tFrame = laid.frames["T"]!
+        let far = laid.visible(in: CGRect(x: 0, y: tFrame.minY - 20, width: 400, height: 80))
+        expect(far.cards.contains { $0.id == "T" }, "the task itself")
+        expect(far.edges.count > 1, "edges from the task to chats out of view still show: \(far.edges.count)")
+    },
+    test("should run each edge from the parent's right edge to the child's left edge") {
+        let laid = MapLaidOut(cards: [taskItem("P-1"), taskItem("P-2", "P-1"), chatItem("s1", "P-2")])
+        let e = laid.visible(in: laid.bounds).edges.first { $0.id == "s1" }!
+        let p = laid.frames["P-2"]!, c = laid.frames["s1"]!
+        expectEqual(e.from, CGPoint(x: p.maxX, y: p.midY))
+        expectEqual(e.to, CGPoint(x: c.minX, y: c.midY))
+    },
+    test("should keep the drawn area while the view pans a little") {
+        let a = mapCull(scale: 1, offset: CGSize(width: -10, height: -10), view: CGSize(width: 800, height: 600))
+        let b = mapCull(scale: 1, offset: CGSize(width: -30, height: -25), view: CGSize(width: 800, height: 600))
+        expectEqual(a, b)
+        expect(a.contains(CGRect(x: 30, y: 25, width: 800, height: 600)), "covers the view")
+    },
+    test("should keep the point under the pointer still when zooming") {
+        let p = CGPoint(x: 300, y: 200)
+        let z = mapZoomed(scale: 1, offset: CGSize(width: 40, height: 10), by: 1.5, at: p)
+        expectEqual(z.scale, 1.5)
+        let before = CGPoint(x: (p.x - 40) / 1, y: (p.y - 10) / 1)
+        expectEqual(CGPoint(x: before.x * z.scale + z.offset.width, y: before.y * z.scale + z.offset.height), p)
+        expectEqual(mapZoomed(scale: 2.4, offset: .zero, by: 2, at: p).scale, 2.5)
+        expectEqual(mapZoomed(scale: 0.3, offset: .zero, by: 0.5, at: p).scale, 0.25)
+    },
+    test("should fit a small subtree whole and not blow it up when zoomed into") {
+        let view = CGSize(width: 800, height: 600)
+        let small = mapFit(CGRect(x: 100, y: 100, width: 200, height: 40), in: view)
+        expectEqual(small.scale, 1.2)
+        expectEqual(small.offset.width + 200 * 1.2, 400)
+        let mid = mapFit(CGRect(x: 0, y: 0, width: 1000, height: 300), in: view)
+        expectEqual(mid.scale, focusTransform(on: CGRect(x: 0, y: 0, width: 1000, height: 300), in: view).scale)
+    },
+    test("should start a tall map at its top when it does not fit") {
+        let view = CGSize(width: 800, height: 600)
+        let tall = mapFit(CGRect(x: 0, y: 0, width: 600, height: 9000), in: view)
+        expectEqual(tall.scale, 0.7)
+        expectEqual(tall.offset.height, 40)
+    },
+    test("should keep the drawn area while the view pans inside it when the camera moves") {
+        let view = CGSize(width: 900, height: 640)
+        let drawn = mapRecull(.null, scale: 1, offset: .zero, view: view)
+        expect(drawn.contains(CGRect(origin: .zero, size: view)), "covers the view")
+        var offset = CGSize.zero
+        for _ in 0..<5 {
+            offset.width -= 40
+            offset.height -= 30
+            expectEqual(mapRecull(drawn, scale: 1, offset: offset, view: view), drawn)
+        }
+    },
+    test("should keep the drawn area for several pinch steps when zooming out") {
+        let view = CGSize(width: 900, height: 640), p = CGPoint(x: 450, y: 320)
+        var cam = (scale: CGFloat(1), offset: CGSize.zero)
+        var drawn = mapRecull(.null, scale: cam.scale, offset: cam.offset, view: view)
+        var rebuilds = 0
+        for _ in 0..<20 {
+            cam = mapZoomed(scale: cam.scale, offset: cam.offset, by: 1 / 1.05, at: p)
+            let next = mapRecull(drawn, scale: cam.scale, offset: cam.offset, view: view)
+            if next != drawn { rebuilds += 1; drawn = next }
+            let seen = CGRect(x: -cam.offset.width / cam.scale, y: -cam.offset.height / cam.scale, width: view.width / cam.scale, height: view.height / cam.scale)
+            expect(drawn.contains(seen), "covers the view at \(cam.scale)")
+        }
+        expect(rebuilds <= 4, "rebuilt \(rebuilds) times in 20 steps")
+    },
+    test("should draw a new area when the view is about to leave the drawn one") {
+        let view = CGSize(width: 900, height: 640)
+        let drawn = mapRecull(.null, scale: 1, offset: .zero, view: view)
+        let far = mapRecull(drawn, scale: 1, offset: CGSize(width: -3000, height: 0), view: view)
+        expect(far != drawn, "moved on")
+        expect(far.contains(CGRect(x: 3000, y: 0, width: 900, height: 640)), "covers the new view")
+    },
+    test("should draw a smaller area when zoomed far in so it does not draw the whole map") {
+        let view = CGSize(width: 900, height: 640)
+        let wide = mapRecull(.null, scale: 0.25, offset: .zero, view: view)
+        let close = mapRecull(wide, scale: 2, offset: .zero, view: view)
+        expect(close.width < wide.width / 2, "shrank from \(wide.width) to \(close.width)")
+    },
+    test("should leave the camera alone when the map changes and the fit is the same") {
+        expect(mapSameCamera((1, CGSize(width: 10, height: 20)), (1.0001, CGSize(width: 10.2, height: 19.9))), "same")
+        expect(!mapSameCamera((1, .zero), (1.1, .zero)), "zoom differs")
+        expect(!mapSameCamera((1, .zero), (1, CGSize(width: 4, height: 0))), "offset differs")
+    },
+    test("should show the whole of a wide subtree when it fits at half size") {
+        let view = CGSize(width: 800, height: 600)
+        let rect = CGRect(x: 0, y: 0, width: 1250, height: 300)
+        let fit = mapFit(rect, in: view)
+        expect(fit.scale < 0.7 && fit.scale >= 0.5, "scale \(fit.scale)")
+        expect(fit.offset.width + rect.minX * fit.scale >= 0, "left edge in view")
+        expect(fit.offset.width + rect.maxX * fit.scale <= view.width, "right edge in view")
+    },
+    test("should put every card in one tile and show only the tiles near the view when the map is big") {
+        let items = (0..<40).flatMap { t in [taskItem("T\(t)")] + (0..<3).map { c in chatItem("T\(t)c\(c)", "T\(t)") } }
+        let laid = MapLaidOut(cards: items)
+        let all = laid.tiles.flatMap { $0.cards.map(\.id) }
+        expectEqual(all.count, laid.cards.count)
+        expectEqual(Set(all).count, laid.cards.count)
+        expectEqual(laid.tiles.flatMap { $0.edges.map(\.id) }.count, laid.cards.filter { $0.parent != nil }.count)
+        let view = CGRect(x: 0, y: 0, width: 900, height: 600)
+        let shown = laid.tiles(in: view)
+        expect(shown.count < laid.tiles.count, "left some out")
+        let ids = Set(shown.flatMap { $0.cards.map(\.id) })
+        for c in laid.visible(in: view).cards { expect(ids.contains(c.id), "\(c.id) shown") }
+        for e in laid.visible(in: view).edges { expect(shown.contains { $0.edges.contains(e) }, "edge to \(e.id) shown") }
+    },
+
+    // moved from ergon's tidy tree (TaskTreeTests): layout and focus
+    test("should place a parent centred on its children when laid out") {
+        let f = layoutTree([treeItem("p", h: 20), treeItem("a", "p", h: 30), treeItem("b", "p", h: 30), treeItem("c", "p", h: 30)])
+        let kids = f["a"]!.union(f["b"]!).union(f["c"]!)
+        expectEqual(f["p"]!.midY, kids.midY)
+        expectEqual(f["a"]!.minX, f["p"]!.maxX + 48)
+        expectEqual([f["a"]!.minY, f["b"]!.minY, f["c"]!.minY], [0, 42, 84])
+    },
+    test("should never overlap siblings when their subtrees differ in height") {
+        let items = [treeItem("r"), treeItem("a", "r"), treeItem("a1", "a", h: 60), treeItem("a2", "a", h: 60), treeItem("a3", "a", h: 60),
+                     treeItem("b", "r", h: 90), treeItem("c", "r"), treeItem("c1", "c"), treeItem("c11", "c1", h: 200), treeItem("d", "r")]
+        let f = layoutTree(items)
+        expectEqual(f.count, items.count)
+        let rects = items.map { f[$0.id]! }
+        for i in rects.indices { for j in rects.indices where i < j { expect(!overlaps(rects[i], rects[j]), "\(items[i].id) and \(items[j].id)") } }
+        for (a, b) in [("a", "b"), ("b", "c"), ("c", "d")] { expect(f[b]!.minY >= f[a]!.maxY + 12, "\(b) below \(a)") }
+        expect(subtreeBounds("c", frames: f, items: items).minY >= subtreeBounds("a", frames: f, items: items).maxY + 12, "c's subtree below a's")
+    },
+    test("should keep a parent taller than its children from overlapping the sibling above when laid out") {
+        let f = layoutTree([treeItem("r"), treeItem("a", "r"), treeItem("b", "r", h: 200), treeItem("b1", "b"), treeItem("c", "r")])
+        expect(f["b"]!.minY >= f["a"]!.maxY + 12, "b below a")
+        expectEqual(f["b1"]!.midY, f["b"]!.midY)
+        expect(f["c"]!.minY >= f["b"]!.maxY + 12, "c below b")
+    },
+    test("should give every node of a depth the same x when laid out") {
+        let f = layoutTree([treeItem("r", w: 200), treeItem("a", "r", w: 50), treeItem("a1", "a"), treeItem("b", "r", w: 120), treeItem("q", w: 80), treeItem("q1", "q")])
+        expectEqual(f["r"]!.minX, 0)
+        expectEqual(f["q"]!.minX, 0)
+        expectEqual(f["a"]!.minX, f["b"]!.minX)
+        expectEqual(f["a"]!.minX, 248)
+        expectEqual(f["q1"]!.minX, f["a"]!.minX)
+        expectEqual(f["a1"]!.minX, 248 + 120 + 48)
+    },
+    test("should stack roots in input order with three gaps between them when laid out") {
+        let f = layoutTree([treeItem("b"), treeItem("b1", "b"), treeItem("b2", "b"), treeItem("a")])
+        expectEqual(f["b"]!.minY, 16)
+        expectEqual(f["a"]!.minY, subtreeBounds("b", frames: f, items: [treeItem("b"), treeItem("b1", "b"), treeItem("b2", "b")]).maxY + 36)
+    },
+    test("should lay out a node whose parent is missing or in a cycle as a root") {
+        let f = layoutTree([treeItem("a", "b"), treeItem("b", "a"), treeItem("o", "gone")])
+        expectEqual(f.count, 3)
+        expectEqual(f["a"]!.minX, 0)
+        expectEqual(f["o"]!.minX, 0)
+        expect(f["b"]!.minX > 0, "b sits under a")
+        expect(f["a"]!.minY >= f["o"]!.maxY + 36, "the cycle comes after the real roots")
+    },
+    test("should give nothing when there is nothing to lay out") {
+        expectEqual(layoutTree([]), [:])
+    },
+    test("should lay out 2000 nodes in under 16 ms") {
+        let items = bigTree()
+        expectEqual(items.count, 2000)
+        _ = layoutTree(items)
+        var times: [Double] = []
+        var f: [String: CGRect] = [:]
+        for _ in 0..<5 {
+            let start = DispatchTime.now().uptimeNanoseconds
+            f = layoutTree(items)
+            times.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+        }
+        let median = times.sorted()[2]
+        print("       layout of 2000 nodes: median \(String(format: "%.2f", median)) ms")
+        expectEqual(f.count, 2000)
+        expect(median < 16, "took \(median) ms")
+    },
+    test("should fit a subtree inside the view with a margin when focusing") {
+        let rect = CGRect(x: 300, y: 500, width: 400, height: 200)
+        let view = CGSize(width: 1000, height: 800)
+        let (scale, offset) = focusTransform(on: rect, in: view)
+        expectEqual(scale, 2.3)
+        let shown = CGRect(x: rect.minX * scale + offset.width, y: rect.minY * scale + offset.height, width: rect.width * scale, height: rect.height * scale)
+        expect(abs(shown.minX - 40) < 0.001 && abs(shown.maxX - 960) < 0.001, "fills the width less the margins: \(shown)")
+        expect(abs(shown.midY - 400) < 0.001, "centred down: \(shown)")
+        expect(shown.minY >= 40 && shown.maxY <= 760, "inside the margins: \(shown)")
+    },
+    test("should clamp the focus scale between a quarter and two and a half") {
+        let view = CGSize(width: 800, height: 600)
+        expectEqual(focusTransform(on: CGRect(x: 0, y: 0, width: 20, height: 10), in: view).scale, 2.5)
+        expectEqual(focusTransform(on: CGRect(x: 0, y: 0, width: 40_000, height: 900), in: view).scale, 0.25)
+        let small = focusTransform(on: CGRect(x: 10, y: 10, width: 20, height: 10), in: view)
+        expectEqual(small.offset, CGSize(width: 400 - 20 * 2.5, height: 300 - 15 * 2.5))
+    },
+    test("should leave the view as it is when focusing on nothing") {
+        let t = focusTransform(on: .null, in: CGSize(width: 800, height: 600))
+        expectEqual(t.scale, 1)
+        expectEqual(t.offset, .zero)
+    },
+    test("should bound a node and everything under it when its subtree is asked for") {
+        let items = [treeItem("r"), treeItem("a", "r"), treeItem("a1", "a", w: 300), treeItem("b", "r", h: 50)]
+        let f = layoutTree(items)
+        expectEqual(subtreeBounds("a", frames: f, items: items), f["a"]!.union(f["a1"]!))
+        expectEqual(subtreeBounds("b", frames: f, items: items), f["b"]!)
+        expectEqual(subtreeBounds("r", frames: f, items: items), f.values.reduce(CGRect.null) { $0.union($1) })
+        expect(subtreeBounds("gone", frames: f, items: items).isNull, "nothing for an id not laid out")
+    },
+
+    // the task graph
+    test("should keep a dragged card where it was put and lay out the rest as a tree") {
+        let tree = graphLayout(graphNodes, root: "t1", saved: [:])
+        let laid = graphLayout(graphNodes, root: "t1", saved: ["s1": CGPoint(x: 900, y: -40)])
+        expectEqual(laid.frames["s1"]?.origin, CGPoint(x: 900, y: -40))
+        expectEqual(laid.frames["s1"]?.size, tree.frames["s1"]?.size)
+        for n in graphNodes where n.id != "s1" { expectEqual(laid.frames[n.id], tree.frames[n.id], n.id) }
+        expectEqual(tree.frames["t1"]?.minX, 0)
+        expect(tree.frames["sub"]!.minX > tree.frames["t1"]!.maxX, "the subtask sits right of its task")
+        expect(laid.bounds.contains(laid.frames["s1"]!), "the bounds take in the dragged card")
+        let e = laid.visible(in: laid.bounds).edges.first { $0.id == "s1" }!
+        expectEqual(e.to, CGPoint(x: 900, y: laid.frames["s1"]!.midY))
+    },
+    test("should hang a card whose parent is not on the graph under the task when laid out") {
+        let nodes = graphNodes + [GraphNode(id: "lost", kind: .note, parent: "gone", title: "Old note")]
+        let laid = graphLayout(nodes, root: "t1", saved: [:])
+        expectEqual(laid.cards.first { $0.id == "lost" }?.parent, "t1")
+        expectEqual(laid.cards.first?.id, "t1")
+    },
+    test("should give every card of a kind one size so the layout never measures text") {
+        let long = GraphNode(id: "a", kind: .chat, title: String(repeating: "long ", count: 40), last: String(repeating: "said ", count: 90))
+        expectEqual(graphCardSize(long), graphCardSize(GraphNode(id: "b", kind: .chat)))
+        expect(graphCardSize(GraphNode(id: "n", kind: .note)).height < graphCardSize(long).height, "notes are shorter than chats")
+    },
+    test("should find the task card under a drop point when re-attaching a chat") {
+        let laid = graphLayout(graphNodes, root: "t1", saved: [:])
+        let sub = laid.frames["sub"]!, root = laid.frames["t1"]!, s2 = laid.frames["s2"]!
+        expectEqual(graphDropTarget(laid, nodes: graphNodes, dragging: "s1", at: CGPoint(x: sub.midX, y: sub.midY)), "sub")
+        expectEqual(graphDropTarget(laid, nodes: graphNodes, dragging: "s1", at: CGPoint(x: root.midX, y: root.midY)), nil)
+        expectEqual(graphDropTarget(laid, nodes: graphNodes, dragging: "s2", at: CGPoint(x: root.midX, y: root.midY)), "t1")
+        expectEqual(graphDropTarget(laid, nodes: graphNodes, dragging: "s1", at: CGPoint(x: s2.midX, y: s2.midY)), nil)
+        expectEqual(graphDropTarget(laid, nodes: graphNodes, dragging: "s1", at: CGPoint(x: -500, y: -500)), nil)
+    },
+    test("should never drop a task on itself or inside its own subtask and never re-attach a note or the task itself") {
+        let laid = graphLayout(graphNodes, root: "t1", saved: [:])
+        func centre(_ id: String) -> CGPoint { CGPoint(x: laid.frames[id]!.midX, y: laid.frames[id]!.midY) }
+        expectEqual(graphDropTarget(laid, nodes: graphNodes, dragging: "sub", at: centre("subsub")), nil)
+        expectEqual(graphDropTarget(laid, nodes: graphNodes, dragging: "sub", at: centre("sub")), nil)
+        expectEqual(graphDropTarget(laid, nodes: graphNodes, dragging: "subsub", at: centre("t1")), "t1")
+        expectEqual(graphDropTarget(laid, nodes: graphNodes, dragging: "n1", at: centre("sub")), nil)
+        expectEqual(graphDropTarget(laid, nodes: graphNodes, dragging: "t1", at: centre("sub")), nil)
+    },
+    test("should move a card let go on empty space and re-attach or re-parent one let go on a task") {
+        let at = CGPoint(x: 40, y: 50)
+        let chat = graphNodes.first { $0.id == "s1" }!, sub = graphNodes.first { $0.id == "subsub" }!, note = graphNodes.first { $0.id == "n1" }!
+        expectEqual(graphDrop(chat, onto: nil, at: at), .move(at))
+        expectEqual(graphDrop(chat, onto: "sub", at: at), .reattach(session: "s1", task: "sub"))
+        expectEqual(graphDrop(sub, onto: "t1", at: at), .reparent(part: "subsub", task: "t1"))
+        expectEqual(graphDrop(note, onto: "sub", at: at), .move(at))
+    },
+    test("should send one move with where the card was when a card is dragged") {
+        let source = FakeSource()
+        run {
+            let store = await opened(source)
+            await store.move(node: "n1", x: 300, y: 40, was: GraphPoint(x: 12, y: 34))
+            await store.undo()
+        }
+        let moves = source.sent.filter { $0.type == "app-graph-move" }
+        expectEqual(moves.count, 2)
+        expectEqual(moves.first?.body["node"] as? String, "n1")
+        expectEqual(moves.first?.body["x"] as? Double, 300)
+        expectEqual(moves.last?.body["x"] as? Double, 12)
+        expectEqual(moves.last?.body["y"] as? Double, 34)
+        expect(moves.allSatisfy { $0.body["id"] == nil }, "no id key")
+    },
+    test("should undo an added note and an added subtask by removing what was made") {
+        let source = FakeSource()
+        source.replies["app-note-add"] = #"{"type":"app-note","id":"n7"}"#
+        source.replies["app-task-create"] = #"{"type":"app-task-row","row":{"id":"t7","title":"Form"}}"#
+        var undoable = (false, false)
+        run {
+            let store = await opened(source)
+            await store.addNote("Check the copy")
+            undoable.0 = store.canUndo
+            await store.undo()
+            await store.addSubtask("Form")
+            undoable.1 = store.canUndo
+            await store.undo()
+        }
+        expectEqual(undoable.0, true)
+        expectEqual(undoable.1, true)
+        expectEqual(source.last("app-note-drop")?["note"] as? String, "n7")
+        expectEqual(source.last("app-task-delete")?["part"] as? String, "t7")
+    },
+    test("should add a note under the card it was asked on") {
+        let source = FakeSource()
+        source.replies["app-note-add"] = #"{"type":"app-note","id":"n8"}"#
+        run {
+            let store = await opened(source)
+            await store.addNote("On the chat", on: store.page!.nodes.first { $0.id == "c1" })
+            await store.addNote("On the subtask", on: store.page!.nodes.first { $0.id == "sub" })
+        }
+        let adds = source.sent.filter { $0.type == "app-note-add" }
+        expectEqual(adds.first?.body["session"] as? String, "s1")
+        expectEqual(adds.first?.body["parent"] as? String, nil)
+        expectEqual(adds.last?.body["parent"] as? String, "sub")
+    },
+    test("should edit a note and undo it back to its old text") {
+        let source = FakeSource()
+        run {
+            let store = await opened(source)
+            await store.editNote(store.page!.nodes.first { $0.id == "n1" }!, "Ask Raj and Ana")
+            await store.undo()
+        }
+        let edits = source.sent.filter { $0.type == "app-note-edit" }
+        expectEqual(edits.count, 2)
+        expectEqual(edits.first?.body["note"] as? String, "n1")
+        expectEqual(edits.first?.body["text"] as? String, "Ask Raj and Ana")
+        expectEqual(edits.last?.body["text"] as? String, "Ask Raj")
+    },
+    test("should list loose chats and other tasks' chats but not this task's when adding a chat") {
+        let source = FakeSource()
+        var choices: [ChatChoice] = []
+        run {
+            let store = await opened(source)
+            source.replies["app-tasks"] = tasksViewReply
+            source.replies["app-today"] = todayReply
+            choices = await store.chatChoices()
+        }
+        expectEqual(choices, [ChatChoice(session: "u1", name: "Loose chat", part: nil, task: nil),
+                              ChatChoice(session: "s9", name: "Invoice totals", part: "t9", task: "Billing")])
+    },
+    test("should still list loose chats when the names of other tasks' chats can't be read") {
+        let source = FakeSource()
+        var choices: [ChatChoice] = []
+        run {
+            let store = await opened(source)
+            source.replies["app-tasks"] = tasksViewReply
+            source.replies["app-today"] = #"{"type":"error","message":"Today is not available"}"#
+            choices = await store.chatChoices()
+        }
+        expectEqual(choices.map(\.session), ["u1"])
+    },
+    test("should add a chat to the task and undo it back where it was") {
+        let source = FakeSource()
+        run {
+            let store = await opened(source)
+            await store.addChat(ChatChoice(session: "s9", name: "Invoice totals", part: "t9", task: "Billing"))
+            await store.undo()
+            await store.addChat(ChatChoice(session: "u1", name: "Loose chat", part: nil, task: nil))
+            await store.undo()
+        }
+        let moves = source.sent.filter { $0.type == "app-task-move" }
+        expectEqual(moves.map { $0.body["session"] as? String }, ["s9", "s9", "u1"])
+        expectEqual(moves.map { $0.body["part"] as? String }, ["t1", "t9", "t1"])
+        expectEqual(source.last("app-task-unplace")?["session"] as? String, "u1")
+    },
+    test("should name each card's remove by what it does and offer none on the task itself") {
+        expectEqual(graphRemoveTitle(GraphNode(id: "c", kind: .chat, parent: "t")), "Remove from this task")
+        expectEqual(graphRemoveTitle(GraphNode(id: "n", kind: .note, parent: "t")), "Delete note")
+        expectEqual(graphRemoveTitle(GraphNode(id: "s", kind: .task, parent: "t")), "Delete subtask")
+        expectEqual(graphRemoveTitle(GraphNode(id: "t", kind: .task)), nil)
+        expectEqual(graphColourNames.count, 6)
+    },
+    test("should step the camera over 300 cards in under one frame") {
+        let nodes = graphOf300()
+        expectEqual(nodes.count, 300)
+        var start = DispatchTime.now().uptimeNanoseconds
+        let laid = graphLayout(nodes, root: "t", saved: ["c5": CGPoint(x: 2000, y: 40)])
+        let layoutMs = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+        let view = CGSize(width: 1000, height: 640)
+        var cam = mapFit(laid.bounds, in: view)
+        var drawn = mapRecull(.null, scale: cam.scale, offset: cam.offset, view: view)
+        var times: [Double] = [], shown: [Int] = []
+        for i in 0..<600 {
+            start = DispatchTime.now().uptimeNanoseconds
+            if i % 2 == 0 {
+                cam.offset.width += i % 40 < 20 ? -6 : 6
+                cam.offset.height -= 12
+            } else {
+                cam = mapZoomed(scale: cam.scale, offset: cam.offset, by: i % 4 == 1 ? 1.03 : 1 / 1.03, at: CGPoint(x: 500, y: 320))
+            }
+            let next = mapRecull(drawn, scale: cam.scale, offset: cam.offset, view: view)
+            if next != drawn {
+                drawn = next
+                shown.append(laid.tiles(in: drawn).reduce(0) { $0 + $1.cards.count })
+            }
+            let pointer = CGPoint(x: (500 - cam.offset.width) / cam.scale, y: (320 - cam.offset.height) / cam.scale)
+            _ = graphDropTarget(laid, nodes: nodes, dragging: "c7", at: pointer)
+            times.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+        }
+        let sorted = times.sorted(), p99 = sorted[sorted.count * 99 / 100]
+        let mean = times.reduce(0, +) / Double(times.count), drawnMean = shown.isEmpty ? 0 : shown.reduce(0, +) / shown.count
+        print("       300 cards: layout \(String(format: "%.2f", layoutMs)) ms; a pan/zoom/drag step mean \(String(format: "%.3f", mean)) ms, p99 \(String(format: "%.3f", p99)) ms, worst \(String(format: "%.3f", sorted.last!)) ms; \(shown.count) redraws of about \(drawnMean) cards")
+        expect(layoutMs < 16, "layout took \(layoutMs) ms")
+        expect(p99 < 16, "a step took \(p99) ms")
+        expect(drawnMean > 0 && drawnMean < nodes.count, "draws only the cards near the view: \(drawnMean)")
+    },
+]

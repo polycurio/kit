@@ -85,9 +85,10 @@ public final class TasksStore: ObservableObject {
         await edit("app-board-p0-demote", ["part": oldest])
     }
 
-    public func move(node: String, x: Double, y: Double) async {
+    /// Keeps a card where he let it go. `was` is where it was drawn, for undo when he never dragged it before.
+    public func move(node: String, x: Double, y: Double, was: GraphPoint? = nil) async {
         guard let task = page?.task.id else { return }
-        let old = page?.layout[node]
+        let old = page?.layout[node] ?? was
         await edit("app-graph-move", ["task": task, "node": node, "x": x, "y": y],
                    undo: old.map { Inverse(type: "app-graph-move", body: ["task": task, "node": node, "x": $0.x, "y": $0.y]) })
     }
@@ -110,14 +111,51 @@ public final class TasksStore: ObservableObject {
                    undo: old.map { Inverse(type: "app-task-parent", body: ["part": id, "parent": $0]) })
     }
 
-    public func addNote(_ text: String) async {
+    /// Adds a note to the page's task, or under the card given (a chat, or a task on the graph).
+    public func addNote(_ text: String, on node: GraphNode? = nil) async {
         guard let task = page?.task.id else { return }
-        await edit("app-note-add", ["text": text, "parent": task])
+        var body: [String: Any] = ["text": text]
+        if let node, node.kind == .chat { body["session"] = node.session ?? node.id } else { body["parent"] = node?.id ?? task }
+        await edit("app-note-add", body) { reply in
+            (reply["id"] as? String).map { Inverse(type: "app-note-drop", body: ["note": $0]) }
+        }
+    }
+
+    public func editNote(_ node: GraphNode, _ text: String) async {
+        await edit("app-note-edit", ["note": node.id, "text": text],
+                   undo: Inverse(type: "app-note-edit", body: ["note": node.id, "text": node.text ?? node.title]))
     }
 
     public func addSubtask(_ title: String) async {
         guard let task = page?.task.id else { return }
-        await edit("app-task-create", ["title": title, "parent": task])
+        await edit("app-task-create", ["title": title, "parent": task]) { reply in
+            ((reply["row"] as? [String: Any])?["id"] as? String).map { Inverse(type: "app-task-delete", body: ["part": $0]) }
+        }
+    }
+
+    /// The chats he can add to the open task: loose ones first, then other tasks' chats, each named as core names it.
+    /// Names of other tasks' chats come from today's chats; when those can't be read, only the loose ones are listed.
+    public func chatChoices() async -> [ChatChoice] {
+        guard let mine = page.map({ Set($0.nodes.filter { $0.kind == .chat }.map { $0.session ?? $0.id }) }),
+              let reply = await call("app-tasks", [:]), let view: ChatChoice.View = decode(reply, "view") else { return [] }
+        let loose = view.unplaced.filter { !mine.contains($0.sessionId) }.map { ChatChoice(session: $0.sessionId, name: $0.name, part: nil, task: nil) }
+        let looseIDs = Set(loose.map(\.session))
+        guard let data = try? await source.request("app-today", [:]),
+              let today = try? JSONDecoder().decode(ChatChoice.TodayReply.self, from: data) else { return loose }
+        let titles = Dictionary(view.tasks.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
+        let others = today.today.chats.compactMap { c -> ChatChoice? in
+            guard let part = view.links[c.sessionId], !mine.contains(c.sessionId), !looseIDs.contains(c.sessionId) else { return nil }
+            return ChatChoice(session: c.sessionId, name: c.name, part: part, task: titles[part])
+        }
+        return loose + others
+    }
+
+    /// Puts a chat into the open task; undo puts it back in the task it came from, or leaves it loose again.
+    public func addChat(_ choice: ChatChoice) async {
+        guard let task = page?.task.id else { return }
+        let back = choice.part.map { Inverse(type: "app-task-move", body: ["session": choice.session, "part": $0]) }
+            ?? Inverse(type: "app-task-unplace", body: ["session": choice.session])
+        await edit("app-task-move", ["session": choice.session, "part": task], undo: back)
     }
 
     public func remove(_ node: GraphNode) async {
@@ -142,9 +180,11 @@ public final class TasksStore: ObservableObject {
         if await call(last.type, last.body) != nil { await refresh() }
     }
 
-    @discardableResult private func edit(_ type: String, _ body: [String: Any], undo: Inverse? = nil) async -> Bool {
-        guard await call(type, body) != nil else { return false }
-        if let undo {
+    /// One edit; its inverse is kept for undo, given outright or worked out from core's reply (what it made).
+    @discardableResult private func edit(_ type: String, _ body: [String: Any], undo: Inverse? = nil,
+                                         undoFrom: (([String: Any]) -> Inverse?)? = nil) async -> Bool {
+        guard let reply = await call(type, body) else { return false }
+        if let undo = undo ?? undoFrom?(reply) {
             inverses.append(undo)
             canUndo = true
         }

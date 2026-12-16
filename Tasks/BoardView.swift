@@ -284,19 +284,28 @@ public struct BoardView: View {
 
     @ViewBuilder private var toastView: some View {
         if let toast {
-            HStack(spacing: 12) {
-                Text(toast).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                Button("Undo") {
-                    self.toast = nil
-                    Task { await store.undo() }
-                }
-                .buttonStyle(.link).font(.system(size: 12, weight: .semibold))
+            UndoToast(line: toast) {
+                self.toast = nil
+                Task { await store.undo() }
             }
-            .padding(.horizontal, 16).padding(.vertical, 9)
-            .glassCapsule()
-            .padding(.bottom, 18)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+}
+
+/// What an edit did, with Undo, in a glass capsule at the foot of the board or graph.
+struct UndoToast: View {
+    let line: String
+    let undo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(line).font(.system(size: 12, weight: .medium)).lineLimit(1)
+            Button("Undo", action: undo).buttonStyle(.link).font(.system(size: 12, weight: .semibold))
+        }
+        .padding(.horizontal, 16).padding(.vertical, 9)
+        .glassCapsule()
+        .padding(.bottom, 18)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
 
