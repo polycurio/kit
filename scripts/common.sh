@@ -53,3 +53,8 @@ md_resources() {
   [[ -d Kit/Markdown/Resources ]] && cp -R Kit/Markdown/Resources/. "$1/Contents/Resources/"
   return 0
 }
+
+# The task board's model, source protocol, store and views (Kit/Tasks: BoardView, NewTaskSheet, TaskPageView), for apps
+# that show metis's task board. Add $KIT_TASKS to the app build together with $KIT_UI and $KIT_MD (the task page draws
+# its description with MarkdownView, so run `md_resources` too); the app supplies a TasksSource (its socket) and a cache file.
+KIT_TASKS=(Kit/Tasks/*.swift)

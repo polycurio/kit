@@ -145,14 +145,18 @@ struct MarkdownPictures: View {
         NSApplication.shared.setActivationPolicy(.prohibited)
         MdSettings.defaults = UserDefaults(suiteName: "kit.catalog") ?? .standard // never his real settings
         let dir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "build/catalog"
+        // Only the pages whose names start with this (`./build.sh catalog tasks`); every page when none is given.
+        let only = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : ""
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let pages: [(String, AnyView)] = [("status-rows", AnyView(StatusRows())), ("controls", AnyView(Controls())), ("glass", AnyView(Glass())),
                                          ("markdown-native-1", AnyView(MarkdownPage(names: Array(mdFixtureNames.prefix(4))))),
                                          ("markdown-native-2", AnyView(MarkdownPage(names: Array(mdFixtureNames.suffix(4))))),
-                                         ("markdown-pictures", AnyView(MarkdownPictures()))]
+                                         ("markdown-pictures", AnyView(MarkdownPictures()))].filter { $0.0.hasPrefix(only) }
+            + ("tasks".hasPrefix(only) || only.hasPrefix("tasks") ? taskPages().filter { $0.0.hasPrefix(only) } : [])
         for (name, view) in pages {
             for dark in [false, true] { write(view, dark: dark, "\(dir)/\(name)-\(dark ? "dark" : "light").png") }
         }
+        guard only.isEmpty else { return print("wrote \(pages.count * 2) pictures to \(dir)") }
         let compare = stride(from: 0, to: mdFixtureNames.count, by: 2).map { Array(mdFixtureNames[$0..<min($0 + 2, mdFixtureNames.count)]) }
         for (i, names) in compare.enumerated() {
             for dark in [false, true] { write(MarkdownCompare(names: names), dark: dark, "\(dir)/markdown-compare-\(i + 1)-\(dark ? "dark" : "light").png", wait: 2.5) }
