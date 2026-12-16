@@ -111,6 +111,14 @@ natively through vendored SwiftMath (see `Markdown/VENDORED.md`). An app adds `$
 then ships `Markdown/Resources`. `./build.sh catalog` draws every fixture in `Tests/markdown` both ways
 (`markdown-compare-*.png`).
 
+## Tasks (`Tasks/`, opt in with `$KIT_TASKS`)
+
+The task board metis core serves, for any app: `Board`, `BoardCard`, `TaskPage` and `GraphNode` mirror core's JSON (a missing
+optional decodes to a default), `TasksSource` is the one-request protocol an app's socket implements, and `TasksStore` is
+the observable store. It shows the cached board first, then the fresh one, and rewrites the cache. When metis isn't running
+it keeps the board, sets `offline` and answers edits with "metis isn't running". Every edit remembers its inverse for
+`undo()`. Bodies never carry an `id` key: the socket owns it. An app adds `$KIT_TASKS` to its build.
+
 ### Native vs web (gaps the native renderer still has)
 
 Close each by making the compare pictures match; remove the line when they do.
