@@ -1135,6 +1135,15 @@ let graphTests: [TestCase] = [
         expectEqual(graphColourNames, taskColourNames)
         expectEqual(graphColourNames.count, 9)
     },
+    test("should open a chat card's chat on a double-click when the app can open chats") {
+        expectEqual(graphDoubleClick(GraphNode(id: "c", kind: .chat, parent: "t"), canOpen: true), .open)
+        expectEqual(graphDoubleClick(GraphNode(id: "n", kind: .note, parent: "t"), canOpen: true), .editNote)
+        expectEqual(graphDoubleClick(GraphNode(id: "s", kind: .task, parent: "t"), canOpen: true), .nothing)
+    },
+    test("should leave a chat card still on a double-click when the app cannot open chats") {
+        expectEqual(graphDoubleClick(GraphNode(id: "c", kind: .chat, parent: "t"), canOpen: false), .nothing)
+        expectEqual(graphDoubleClick(GraphNode(id: "n", kind: .note, parent: "t"), canOpen: false), .editNote)
+    },
     test("should step the camera over 300 cards in under one frame") {
         let nodes = graphOf300()
         expectEqual(nodes.count, 300)

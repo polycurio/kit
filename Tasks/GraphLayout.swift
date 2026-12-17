@@ -313,6 +313,17 @@ public func graphRemoveTitle(_ node: GraphNode) -> String? {
     }
 }
 
+/// What a double-click on a card does: a note opens to edit; a chat opens in the app when the app can open one.
+public enum GraphDoubleClick: Equatable { case editNote, open, nothing }
+
+public func graphDoubleClick(_ node: GraphNode, canOpen: Bool) -> GraphDoubleClick {
+    switch node.kind {
+    case .note: .editNote
+    case .chat: canOpen ? .open : .nothing
+    case .task: .nothing
+    }
+}
+
 /// What a scroll or a pinch over the graph does.
 public enum GraphScroll: Equatable { case pass, pan, zoom }
 

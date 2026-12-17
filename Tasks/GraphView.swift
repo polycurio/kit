@@ -11,6 +11,7 @@ public struct GraphView: View {
     @ObservedObject var store: TasksStore
     let page: TaskPage
     let actions: [TaskAction]
+    let open: ((GraphNode) -> Void)?
     /// For the catalog: a card's done list or note field open from the start, and a toast already showing.
     let startPanel: GraphPanel?
 
@@ -38,14 +39,17 @@ public struct GraphView: View {
     @State private var width: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(store: TasksStore, page: TaskPage, actions: [TaskAction]) {
-        self.init(store: store, page: page, actions: actions, startPanel: nil, toast: nil)
+    /// `open`: what a double-click on a chat card does (the app opens its chat); nil leaves chat cards still.
+    public init(store: TasksStore, page: TaskPage, actions: [TaskAction], open: ((GraphNode) -> Void)? = nil) {
+        self.init(store: store, page: page, actions: actions, open: open, startPanel: nil, toast: nil)
     }
 
-    init(store: TasksStore, page: TaskPage, actions: [TaskAction], startPanel: GraphPanel?, toast: String?, toastFailed: Bool = false) {
+    init(store: TasksStore, page: TaskPage, actions: [TaskAction], open: ((GraphNode) -> Void)? = nil, startPanel: GraphPanel?,
+         toast: String?, toastFailed: Bool = false) {
         self.store = store
         self.page = page
         self.actions = actions
+        self.open = open
         self.startPanel = startPanel
         _toast = State(initialValue: toast)
         _toastFailed = State(initialValue: toastFailed)
@@ -99,7 +103,7 @@ public struct GraphView: View {
             remove: { node in run(removedLine(node)) { await store.remove(node) } },
             addNote: { node, text in await kept("Note added") { await store.addNote(text, on: node) } },
             editNote: { node, text in await kept("Note changed") { await store.editNote(node, text) } },
-            actions: actions)
+            actions: actions, open: open)
     }
 
     private func letGo(_ node: GraphNode, _ drop: GraphDrop, was: CGPoint) {
@@ -343,6 +347,8 @@ struct GraphEdits {
     var addNote: (GraphNode?, String) async -> String?
     var editNote: (GraphNode, String) async -> String?
     var actions: [TaskAction]
+    /// A chat card's double-click: the app opens its chat.
+    var open: ((GraphNode) -> Void)? = nil
 }
 
 /// What opens under a card: a chat's list of everything done, or the field to add a note to a card or edit one.
@@ -813,7 +819,7 @@ private struct GraphTileView: View, Equatable {
     }
 }
 
-/// A card's drag, double-click (a note opens to edit) and menu.
+/// A card's drag, double-click (a note opens to edit, a chat opens in the app) and menu.
 private struct GraphCardHandling: ViewModifier {
     let node: GraphNode
     let cards: GraphCardActions
@@ -824,7 +830,13 @@ private struct GraphCardHandling: ViewModifier {
             .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .named(GraphCanvas.space))
                 .onChanged { cards.drag(node.id, $0.translation, $0.location) }
                 .onEnded { cards.drop(node.id, $0.translation, $0.location) })
-            .onTapGesture(count: 2) { if node.kind == .note { cards.panel(.editNote(node.id)) } }
+            .onTapGesture(count: 2) {
+                switch graphDoubleClick(node, canOpen: edits.open != nil) {
+                case .editNote: cards.panel(.editNote(node.id))
+                case .open: edits.open?(node)
+                case .nothing: break
+                }
+            }
             .contextMenu { menu }
     }
 
