@@ -197,6 +197,25 @@ public struct ChatChoice: Equatable, Identifiable, Sendable {
         self.session = session; self.name = name; self.part = part; self.task = task
     }
 
+    /// The choices with every one of his words in the chat's name or its task's, in the order given.
+    static func matching(_ words: String, _ all: [ChatChoice]) -> [ChatChoice] {
+        let words = words.split(whereSeparator: \.isWhitespace)
+        return all.filter { c in words.allSatisfy { c.name.localizedStandardContains($0) || c.task?.localizedStandardContains($0) == true } }
+    }
+
+    /// The listed chats with his words, then the ones the search found that are not listed yet.
+    static func shown(_ words: String, listed: [ChatChoice], found: [ChatChoice]) -> [ChatChoice] {
+        let near = matching(words, listed)
+        let known = Set(near.map(\.session))
+        return near + found.filter { !known.contains($0.session) }
+    }
+
+    /// What `app-search` says that the picker needs.
+    struct FoundReply: Decodable {
+        struct Chat: Decodable { var sessionId: String; var label: String }
+        var results: [Chat]
+    }
+
     /// What `app-tasks` and `app-today` say that the picker needs.
     struct View: Decodable {
         struct Row: Decodable { var id: String; var title: String }

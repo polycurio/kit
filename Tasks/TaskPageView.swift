@@ -65,6 +65,9 @@ public struct TaskPageView: View {
     @State private var tag = ""
     /// The task the tag field was filled from, so a tag typed there is saved to it even after the page moves on.
     @State private var tagTask: BoardCard?
+    /// The new title while he renames the task, and the task it is for; nil the rest of the time.
+    @State private var renaming: (id: String, title: String)?
+    @FocusState private var titleFocused: Bool
     @FocusState private var editorFocused: Bool
     @FocusState private var tagFocused: Bool
     @Environment(\.tokens) private var tokens
@@ -99,6 +102,7 @@ public struct TaskPageView: View {
             }
             .onAppear { reset(page) }
             .onChange(of: page.task.id) {
+                commitTitle()
                 commitTag()
                 reset(page)
             }
@@ -108,7 +112,7 @@ public struct TaskPageView: View {
                 tagTask = page.task
                 if !tagFocused { tag = page.task.tag ?? "" }
             }
-            .onDisappear { commitTag() }
+            .onDisappear { commitTitle(); commitTag() }
         } else {
             VStack(spacing: 8) {
                 if store.offline {
@@ -150,8 +154,19 @@ public struct TaskPageView: View {
         let row = above ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
         return row {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(page.task.title).font(.system(size: 20, weight: .semibold)).lineLimit(3).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                if renaming?.id == page.task.id {
+                    titleField
+                } else {
+                    Text(page.task.title).font(.system(size: 20, weight: .semibold)).lineLimit(3).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button { renaming = (page.task.id, page.task.title); titleFocused = true } label: {
+                        Image(systemName: "pencil").font(.system(size: 12)).foregroundStyle(.tertiary)
+                            .frame(width: 22, height: 22).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Rename the task")
+                    .help("Rename the task")
+                }
                 if page.task.done {
                     Label("Finished", systemImage: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(.green).fixedSize()
                 }
@@ -164,6 +179,26 @@ public struct TaskPageView: View {
                 }
             }
         }
+    }
+
+    /// Return or leaving the field saves the title; Esc keeps the old one.
+    private var titleField: some View {
+        TextField("Task name", text: Binding(get: { renaming?.title ?? "" }, set: { renaming?.title = $0 }))
+            .textFieldStyle(.plain).font(.system(size: 20, weight: .semibold))
+            .focused($titleFocused)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
+            .padding(.horizontal, -6)
+            .onAppear { titleFocused = true }
+            .onSubmit { commitTitle() }
+            .onExitCommand { renaming = nil }
+            .onChange(of: titleFocused) { if !titleFocused { commitTitle() } }
+    }
+
+    private func commitTitle() {
+        guard let r = renaming else { return }
+        renaming = nil
+        Task { await store.rename(r.id, r.title) }
     }
 
     /// The fields in one row when they fit; otherwise the tag and the made date go to a second row. The deadline is

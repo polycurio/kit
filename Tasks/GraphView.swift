@@ -223,7 +223,7 @@ public struct GraphView: View {
                 addFoot("Add subtask", .subtask, action: addSubtask)
             }
         case .chat:
-            ChatPicker(choices: choices, failed: choicesFailed) { c in
+            ChatPicker(choices: choices, failed: choicesFailed, find: store.findChats) { c in
                 adding = nil
                 run("Chat added") { await store.addChat(c) }
             }
@@ -280,11 +280,19 @@ struct FailedLine: View {
 
 enum GraphAdd { case note, subtask, chat }
 
-/// The chats he can add: loose ones say so, others name the task they are in. `failed` says why there is no list.
+/// The chats he can add, with a search over them and (`find`) every older chat: loose ones say so, others name the task
+/// they are in. `failed` says why there is no list.
 struct ChatPicker: View {
     let choices: [ChatChoice]?
     var failed: String?
+    var find: (String) async -> [ChatChoice] = { _ in [] }
     let pick: (ChatChoice) -> Void
+    @State private var query = ""
+    @State private var found: [ChatChoice] = []
+    @FocusState private var searching: Bool
+
+    static let rowHeight: CGFloat = 42
+    static let rowsShown = 7
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -292,15 +300,21 @@ struct ChatPicker: View {
             if let failed {
                 Label(failed, systemImage: "bolt.horizontal.circle").note()
             } else if let choices {
-                if choices.isEmpty {
-                    Text("No chats from today to add.").note()
+                let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                let shown = ChatChoice.shown(words, listed: choices, found: words.isEmpty ? [] : found)
+                TextField("Search chats", text: $query).textFieldStyle(.roundedBorder).focused($searching)
+                    .onSubmit { if !words.isEmpty, let first = shown.first { pick(first) } }
+                    .onAppear { searching = true }
+                if shown.isEmpty {
+                    Text(words.isEmpty ? "No chats from today to add. Search finds older ones." : "No chat has these words.").note()
                 } else {
+                    // Its height is said outright: in a popover a scroll view has none of its own and shrank to a sliver.
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 2) {
-                            ForEach(choices) { c in row(c) }
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(shown) { c in row(c) }
                         }
                     }
-                    .frame(maxHeight: 300)
+                    .frame(height: CGFloat(min(shown.count, Self.rowsShown)) * Self.rowHeight)
                 }
             } else {
                 HStack(spacing: 6) {
@@ -310,6 +324,12 @@ struct ChatPicker: View {
             }
         }
         .frame(width: 300, alignment: .leading)
+        .task(id: query) {
+            let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard words.count > 1, (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }
+            let chats = await find(words)
+            if !Task.isCancelled { found = chats }
+        }
     }
 
     private func row(_ c: ChatChoice) -> some View {
@@ -318,8 +338,8 @@ struct ChatPicker: View {
                 Text(c.name).font(.system(size: 12.5)).lineLimit(1)
                 Text(c.task.map { "In \($0)" } ?? "Not in a task").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8).padding(.vertical, 5)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(GraphRowStyle())

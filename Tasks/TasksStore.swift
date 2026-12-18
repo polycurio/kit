@@ -48,6 +48,8 @@ public final class TasksStore: ObservableObject {
     private var inverses: [Inverse] = []
     private var serial = 0
     private var undoing = false
+    /// Which task each chat is in and the tasks' titles, as the last list of chats to add read them.
+    private var placing: (links: [String: String], titles: [String: String]) = ([:], [:])
     private let boardRefresh = Coalesced()
     private let pageRefresh = Coalesced()
     /// Counts page requests; a reply from an older one than the latest is dropped.
@@ -96,6 +98,15 @@ public final class TasksStore: ObservableObject {
                             touches: onlyDescription ? .nothing : .board(id))
         if ok, onlyDescription, page?.task.id == id, let text = fields["description"] as? String { page?.description = text }
         return ok
+    }
+
+    /// Gives a task another title; undo gives it the old one back. An empty or unchanged one sends nothing.
+    @discardableResult public func rename(_ id: String, _ title: String) async -> Bool {
+        let title = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let old = page?.task.id == id ? page?.task.title : board?.allCards.first { $0.id == id }?.title
+        guard !title.isEmpty, title != old else { return true }
+        return await edit("app-task-fields", ["part": id, "title": title], touches: .board(id),
+                          undo: old.map { Inverse(type: "app-task-fields", body: ["part": id, "title": $0], touches: .board(id)) })
     }
 
     @discardableResult public func column(_ id: String, _ c: String) async -> Bool {
@@ -181,16 +192,29 @@ public final class TasksStore: ObservableObject {
     public func chatChoices() async -> [ChatChoice]? {
         guard let mine = page.map({ Set($0.nodes.filter { $0.kind == .chat }.map { $0.session ?? $0.id }) }),
               let reply = await call("app-tasks", [:]), let view: ChatChoice.View = decode(reply, "view") else { return nil }
+        let titles = Dictionary(view.tasks.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
+        placing = (view.links, titles)
         let loose = view.unplaced.filter { !mine.contains($0.sessionId) }.map { ChatChoice(session: $0.sessionId, name: $0.name, part: nil, task: nil) }
         let looseIDs = Set(loose.map(\.session))
         guard let data = try? await source.request("app-today", [:]),
               let today = try? JSONDecoder().decode(ChatChoice.TodayReply.self, from: data) else { return loose }
-        let titles = Dictionary(view.tasks.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
         let others = today.today.chats.compactMap { c -> ChatChoice? in
             guard let part = view.links[c.sessionId], !mine.contains(c.sessionId), !looseIDs.contains(c.sessionId) else { return nil }
             return ChatChoice(session: c.sessionId, name: c.name, part: part, task: titles[part])
         }
         return loose + others
+    }
+
+    /// Any chat with these words, however old, as core's chat search finds it; the open task's own are left out. Empty
+    /// when the search can't answer: the chats already listed still can.
+    func findChats(_ words: String) async -> [ChatChoice] {
+        guard let data = try? await source.request("app-search", ["q": words, "ask": false]),
+              let found = try? JSONDecoder().decode(ChatChoice.FoundReply.self, from: data) else { return [] }
+        let mine = Set((page?.nodes ?? []).filter { $0.kind == .chat }.map { $0.session ?? $0.id })
+        return found.results.filter { !mine.contains($0.sessionId) }.map { c in
+            let part = placing.links[c.sessionId]
+            return ChatChoice(session: c.sessionId, name: c.label, part: part, task: part.flatMap { placing.titles[$0] })
+        }
     }
 
     /// Puts a chat into the open task; undo puts it back in the task it came from, or leaves it loose again.

@@ -183,6 +183,45 @@ let tasksTests: [TestCase] = [
         expectEqual(source.last("app-note-add")?["parent"] as? String, "t1")
         expectEqual(source.last("app-task-move")?["session"] as? String, "s1")
     },
+    test("should rename a task with its words tidied and give the old name back on undo") {
+        let source = FakeSource()
+        run {
+            let store = await opened(source)
+            await store.rename("t1", "  Lead \n generation ")
+            await store.undo()
+        }
+        let sent = source.sent.filter { $0.type == "app-task-fields" }.compactMap { $0.body["title"] as? String }
+        expectEqual(sent, ["Lead generation", "Login"])
+    },
+    test("should send no rename when the name is empty or the same") {
+        let source = FakeSource()
+        run {
+            let store = await opened(source)
+            await store.rename("t1", "  ")
+            await store.rename("t1", "Login ")
+        }
+        expectEqual(source.types(), [])
+    },
+    test("should find a chat by words of its name or its task when he searches the ones to add") {
+        let all = [ChatChoice(session: "a", name: "Noema design", part: nil, task: nil), ChatChoice(session: "b", name: "Form fixes", part: "t2", task: "Website")]
+        expectEqual(ChatChoice.shown("web FORM", listed: all, found: []).map(\.session), ["b"])
+        expectEqual(ChatChoice.shown("", listed: all, found: []).map(\.session), ["a", "b"])
+        let older = [ChatChoice(session: "a", name: "Noema design", part: nil, task: nil), ChatChoice(session: "z", name: "Old one", part: nil, task: nil)]
+        expectEqual(ChatChoice.shown("design", listed: all, found: older).map(\.session), ["a", "z"])
+    },
+    test("should find older chats with the task each is in and without the open task's own") {
+        let source = FakeSource()
+        source.replies["app-tasks"] = #"{"type":"app-tasks","view":{"tasks":[{"id":"t2","title":"Website"}],"unplaced":[],"links":{"old":"t2"}}}"#
+        source.replies["app-search"] = #"{"type":"app-search","results":[{"sessionId":"s1","label":"Chat"},{"sessionId":"old","label":"Old form"},{"sessionId":"loose","label":"Loose"}]}"#
+        var found: [ChatChoice] = []
+        run {
+            let store = await opened(source)
+            _ = await store.chatChoices()
+            found = await store.findChats("form")
+        }
+        expectEqual(found, [ChatChoice(session: "old", name: "Old form", part: "t2", task: "Website"), ChatChoice(session: "loose", name: "Loose", part: nil, task: nil)])
+        expectEqual(source.last("app-search")?["q"] as? String, "form")
+    },
     test("should demote the oldest P0 task the board named and nothing else") {
         let source = FakeSource()
         run {
