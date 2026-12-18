@@ -36,8 +36,19 @@ func tagToSave(_ draft: String, was: String?) -> String? {
     return t == (was ?? "") ? nil : t
 }
 
+/// How the page uses its window: details beside a graph that fills the rest, or, in a narrow one, above a graph that
+/// takes the height left under them.
+enum TaskPageShape: Equatable {
+    case beside(details: CGFloat)
+    case stacked(graph: CGFloat)
+}
+
+func taskPageShape(_ size: CGSize, details: CGFloat) -> TaskPageShape {
+    size.width >= 900 ? .beside(details: min(420, max(340, (size.width * 0.28).rounded()))) : .stacked(graph: max(420, size.height - details))
+}
+
 /// One task: its title and the app's actions, its fields in a row (priority, deadline, colour, tag), its description as
-/// Markdown, edited in place and saved 600 ms after he stops typing, then the graph the app passes in.
+/// Markdown, edited in place and saved 600 ms after he stops typing, and the graph the app passes in.
 public struct TaskPageView: View {
     @ObservedObject var store: TasksStore
     let graph: AnyView
@@ -49,6 +60,8 @@ public struct TaskPageView: View {
     @State private var saveTask: Task<Void, Never>?
     @State private var deadlineOpen = false
     @State private var colourOpen = false
+    /// The details' height, for the graph under them in a narrow window.
+    @State private var detailsHeight: CGFloat = 0
     @State private var tag = ""
     /// The task the tag field was filled from, so a tag typed there is saved to it even after the page moves on.
     @State private var tagTask: BoardCard?
@@ -67,17 +80,21 @@ public struct TaskPageView: View {
 
     public var body: some View {
         if let page = store.page {
-            ScrollView {
-                VStack(alignment: .leading, spacing: tokens.gap) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        titleRow(page)
-                        fields(page.task)
-                        status
-                        description(page)
+            GeometryReader { geo in
+                switch taskPageShape(geo.size, details: detailsHeight) {
+                case .beside(let width):
+                    HStack(spacing: 0) {
+                        ScrollView { details(page, titleAbove: true).padding(.bottom, tokens.margin) }.frame(width: width)
+                        graph.padding(.top, tokens.margin).frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .padding(.horizontal, tokens.margin).padding(.top, tokens.margin)
-                    .pageFrame()
-                    graph.frame(maxWidth: .infinity, minHeight: 420)
+                case .stacked(let height):
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            details(page, titleAbove: false).padding(.bottom, tokens.gap)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { detailsHeight = $0 }
+                            graph.frame(maxWidth: .infinity).frame(height: height)
+                        }
+                    }
                 }
             }
             .onAppear { reset(page) }
@@ -117,16 +134,34 @@ public struct TaskPageView: View {
 
     // MARK: Title and fields
 
-    private func titleRow(_ page: TaskPage) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(page.task.title).font(.system(size: 20, weight: .semibold)).lineLimit(3).textSelection(.enabled)
-            if page.task.done {
-                Label("Finished", systemImage: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(.green)
+    private func details(_ page: TaskPage, titleAbove: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            titleRow(page, above: titleAbove)
+            fields(page.task)
+            status
+            description(page)
+        }
+        .padding(.horizontal, tokens.margin).padding(.top, tokens.margin)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The title with the app's actions at the end of its row, or `above` them in the narrow column beside the graph.
+    private func titleRow(_ page: TaskPage, above: Bool) -> some View {
+        let row = above ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+        return row {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(page.task.title).font(.system(size: 20, weight: .semibold)).lineLimit(3).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                if page.task.done {
+                    Label("Finished", systemImage: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(.green).fixedSize()
+                }
             }
-            Spacer(minLength: 12)
-            let node = page.nodes.first { $0.id == page.task.id }
-            ForEach(extraActions.indices, id: \.self) { i in
-                Button(extraActions[i].title) { extraActions[i].run(node) }.glassButton()
+            if !above { Spacer(minLength: 12) }
+            HStack(spacing: 8) {
+                let node = page.nodes.first { $0.id == page.task.id }
+                ForEach(extraActions.indices, id: \.self) { i in
+                    Button(extraActions[i].title) { extraActions[i].run(node) }.glassButton().fixedSize()
+                }
             }
         }
     }

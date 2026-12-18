@@ -151,6 +151,8 @@ struct MarkdownPictures: View {
         let pages: [(String, AnyView)] = [("status-rows", AnyView(StatusRows())), ("controls", AnyView(Controls())), ("glass", AnyView(Glass())),
                                          ("markdown-native-1", AnyView(MarkdownPage(names: Array(mdFixtureNames.prefix(4))))),
                                          ("markdown-native-2", AnyView(MarkdownPage(names: Array(mdFixtureNames.suffix(4))))),
+                                         ("markdown-across-1", AnyView(MarkdownPage(names: Array(mdFixtureNames.prefix(4))).mdSelectsAcross())),
+                                         ("markdown-across-2", AnyView(MarkdownPage(names: Array(mdFixtureNames.suffix(4))).mdSelectsAcross())),
                                          ("markdown-pictures", AnyView(MarkdownPictures()))].filter { $0.0.hasPrefix(only) }
             + ("tasks".hasPrefix(only) || only.hasPrefix("tasks") ? taskPages().filter { $0.0.hasPrefix(only) } : [])
         for (name, view) in pages {

@@ -310,6 +310,23 @@ let tasksTests: [TestCase] = [
         expectEqual(deadlineTone(BoardCard(id: "a", deadline: today + 4, state: .dated), today: today), nil)
         expectEqual(deadlineTone(BoardCard(id: "a", deadline: today - 5, done: true, state: .dated), today: today), nil)
     },
+    test("should lay a month out in weeks from the first weekday when the month starts mid-week") {
+        let dec = monthStart(20805) // 18 Dec 2026
+        expectEqual(dayLabel(dec), "1 Dec")
+        let weeks = monthWeeks(dec, firstWeekday: 1)
+        expectEqual(weeks.count, 5)
+        expectEqual(weeks[0], [nil, nil, dec, dec + 1, dec + 2, dec + 3, dec + 4]) // a Tuesday
+        expectEqual(weeks[4], [dec + 26, dec + 27, dec + 28, dec + 29, dec + 30, nil, nil])
+        expectEqual(monthWeeks(dec, firstWeekday: 2)[0][1], dec)
+        expectEqual(dayLabel(monthStart(dec, adding: 1)), "1 Jan")
+        expectEqual(monthWeeks(monthStart(dec, adding: 2), firstWeekday: 2).joined().compactMap { $0 }.count, 28) // Feb 2027
+    },
+    test("should put the details beside the graph in a wide window and above a graph that fills the rest in a narrow one") {
+        expectEqual(taskPageShape(CGSize(width: 1568, height: 480), details: 200), .beside(details: 420))
+        expectEqual(taskPageShape(CGSize(width: 900, height: 700), details: 200), .beside(details: 340))
+        expectEqual(taskPageShape(CGSize(width: 899, height: 900), details: 200), .stacked(graph: 700))
+        expectEqual(taskPageShape(CGSize(width: 480, height: 500), details: 300), .stacked(graph: 420))
+    },
     test("should cap the deadline picker at one year") {
         let range = deadlineChoices(today: 20803)
         expectEqual(range.min, 20803)

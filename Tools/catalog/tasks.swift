@@ -124,6 +124,7 @@ private func graphFixture(root: String, title: String) -> [GraphNode] {
         ("tasks-deadline-picked", AnyView(DeadlinePicker(choice: .constant(.date(today + 3)), today: today).padding(14).frame(width: 350))),
         ("tasks-deadline-overdue", AnyView(DeadlinePicker(choice: .constant(.date(today - 3)), today: today).padding(14).frame(width: 350))),
         ("tasks-page-wide", AnyView(TaskPageView(store: paged, graph: AnyView(graph()), extraActions: actions).frame(width: 1000, height: 900))),
+        ("tasks-page-short", AnyView(TaskPageView(store: paged, graph: AnyView(graph()), extraActions: actions).frame(width: 1568, height: 480))),
         ("tasks-page-narrow", AnyView(TaskPageView(store: paged, graph: AnyView(graph()), extraActions: actions).frame(width: 480, height: 900))),
         ("tasks-graph-wide", AnyView(graph(.done("s1")).frame(width: 1000, height: 560))),
         ("tasks-graph-narrow", AnyView(graph(toast: "Subtask moved under “Hook the board into Noema and move the old to-dos”").frame(width: 480, height: 520))),
