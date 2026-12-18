@@ -9,6 +9,8 @@ struct MdContext {
     var base: URL?
     var shade: ((Int) -> MdShade)?
     var depth = 0
+    /// Neighbouring paragraphs and lists share one text view (see MarkdownFlow).
+    var across = false
 }
 
 public enum MdTone: Equatable, Sendable { case plain, said, now, ahead }
@@ -139,8 +141,19 @@ struct MdBlocks: View {
     var body: some View {
         let starts = blocks.reduce(into: [first]) { $0.append($0.last! + mdLeafCount($1)) }
         VStack(alignment: .leading, spacing: ctx.style.blockGap) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { i, b in
-                MdBlockView(block: b, leaf: starts[i], ctx: ctx)
+            if ctx.across {
+                ForEach(mdStretches(blocks), id: \.lowerBound) { r in
+                    if mdFlows(blocks[r.lowerBound]) {
+                        let flow = MdFlow(blocks: Array(blocks[r]), style: ctx.style)
+                        flow.alignmentGuide(.firstTextBaseline) { _ in flow.firstAscent }
+                    } else {
+                        MdBlockView(block: blocks[r.lowerBound], leaf: starts[r.lowerBound], ctx: ctx)
+                    }
+                }
+            } else {
+                ForEach(Array(blocks.enumerated()), id: \.offset) { i, b in
+                    MdBlockView(block: b, leaf: starts[i], ctx: ctx)
+                }
             }
         }
     }

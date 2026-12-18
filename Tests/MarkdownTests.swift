@@ -462,6 +462,58 @@ let markdownTests: [TestCase] = [
         }
         expectEqual(mdParseCount - before, 201) // the kept text was parsed once, every new part once
     },
+    test("should cut a reply into stretches of words when code, a table or a picture sits between them") {
+        let b = parseMarkdown("One.\n\n- a\n- b\n\n```\nx\n```\n\n# Two\n\n> three\n\n---\n\nFour.")
+        expectEqual(mdStretches(b), [0..<2, 2..<3, 3..<7])
+        expect(!mdFlows(parseMarkdown("1. step\n\n   ```\n   x\n   ```")[0]), "a list with code inside keeps its own views")
+        expectEqual(mdStretches([]), [])
+    },
+    test("should copy a whole reply with its list markers and empty lines when everything is selected") {
+        let v = mdFlowView("Running, so it is **active**.\n\n- **Load:** low\n- fine\n  - nested\n\n1. Copy\n2. Paste\n\n- [x] done\n\n---\n\nEnd with $x^2$.")
+        expectEqual(mdCopy(v, NSRange(location: 0, length: v.textStorage!.length)),
+                    "Running, so it is active.\n\n• Load: low\n• fine\n\n  • nested\n\n1. Copy\n2. Paste\n\n[x] done\n\n---\n\nEnd with $x^2$.")
+    },
+    test("should copy formatting without the screen's colours when a selection is copied as rich text") {
+        let v = mdFlowView("A **bold** [link](https://example.com).")
+        v.setSelectedRange(NSRange(location: 0, length: v.textStorage!.length))
+        let pb = NSPasteboard(name: NSPasteboard.Name("md-\(UUID().uuidString)"))
+        pb.declareTypes([.rtf], owner: nil)
+        expect(v.writeSelection(to: pb, type: .rtf))
+        guard let d = pb.data(forType: .rtf), let a = NSAttributedString(rtf: d, documentAttributes: nil) else { return expect(false, "no rich text") }
+        let bold = (a.attribute(.font, at: 2, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold)
+        expectEqual(bold, true)
+        expect(a.attribute(.foregroundColor, at: 0, effectiveRange: nil) == nil)
+    },
+    test("should select from a paragraph into the list below it when the mouse is dragged down") {
+        let v = mdFlowView("First paragraph here.\n\n- one\n- two\n\nLast.")
+        let w = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        w.contentView?.addSubview(v)
+        func mouse(_ t: NSEvent.EventType, _ p: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: t, location: v.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let end = NSPoint(x: 300, y: v.frame.height - 30)
+        w.postEvent(mouse(.leftMouseDragged, end), atStart: false)
+        w.postEvent(mouse(.leftMouseUp, end), atStart: false)
+        v.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: 1, y: 5)))
+        expect(mdCopy(v, v.selectedRange()).hasPrefix("First paragraph here.\n\n• one"), mdCopy(v, v.selectedRange()))
+    },
+    test("should keep the selection above the new words when a reply is still streaming in") {
+        let c = MdFlow.Coordinator(), v = MdTextView.make()
+        c.show(parseMarkdown("One.\n\nTwo.\n\nThr"), style: .chat, in: v)
+        v.setSelectedRange(NSRange(location: 0, length: 6))
+        c.show(parseMarkdown("One.\n\nTwo.\n\nThree.\n\n- four"), style: .chat, in: v)
+        expectEqual(v.selectedRange(), NSRange(location: 0, length: 6))
+        let whole = MdFlowText(parseMarkdown("One.\n\nTwo.\n\nThree.\n\n- four")[...], style: .chat)
+        expectEqual(v.string, whole.text.string)
+        expectEqual(c.starts, whole.starts)
+    },
+    test("should take more height when the same words get less width, and none when there are none") {
+        let v = mdFlowView(String(repeating: "word ", count: 80))
+        expect(v.size(in: 200).height > v.size(in: 600).height)
+        expect(v.size(in: 200).width <= 200)
+        expectEqual(MdFlowText([], style: .chat).text.length, 0)
+    },
     test("should read an inline span once when it is drawn or spoken twice") {
         let md = "a **bold** word \(UUID().uuidString)"
         let before = mdInlineParseCount
@@ -482,4 +534,16 @@ func mdTempPNG(width: Int, height: Int) -> URL {
     CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
     CGImageDestinationFinalize(dest)
     return url
+}
+
+private func mdFlowView(_ md: String) -> MdTextView {
+    let v = MdTextView.make()
+    v.textStorage?.setAttributedString(MdFlowText(parseMarkdown(md)[...], style: .page).text)
+    v.frame = NSRect(origin: .zero, size: CGSize(width: 400, height: v.size(in: 400).height))
+    return v
+}
+
+private func mdCopy(_ v: MdTextView, _ r: NSRange) -> String {
+    guard let t = v.textStorage, r.length > 0 else { return "" }
+    return mdCopied(t.attributedSubstring(from: r)).string
 }

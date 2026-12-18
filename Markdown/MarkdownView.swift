@@ -159,6 +159,7 @@ public struct MarkdownView: View {
     let pictureBase: URL?
     let shade: ((Int) -> MdShade)?
     @Environment(\.mdRenderer) private var forced
+    @Environment(\.mdAcross) private var across
     @ObservedObject private var live = MdLive.shared
 
     public init(_ text: String, style: MdStyle = .chat, pictureBase: URL? = nil, shade: ((Int) -> MdShade)? = nil) {
@@ -169,7 +170,7 @@ public struct MarkdownView: View {
         if (forced ?? MdSettings.renderer) == .web && shade == nil {
             MdWeb(text: text, style: style, base: pictureBase)
         } else {
-            MdNative(blocks: mdBlocks(text), ctx: MdContext(style: style, base: pictureBase, shade: shade))
+            MdNative(blocks: mdBlocks(text), ctx: MdContext(style: style, base: pictureBase, shade: shade, across: across && shade == nil))
         }
     }
 }
