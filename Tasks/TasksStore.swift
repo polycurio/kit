@@ -221,7 +221,7 @@ public final class TasksStore: ObservableObject {
     @discardableResult public func addChat(_ choice: ChatChoice) async -> Bool {
         guard let task = page?.task.id else { return false }
         let back = choice.part.map { Inverse(type: "app-task-move", body: ["session": choice.session, "part": $0]) }
-            ?? Inverse(type: "app-task-unplace", body: ["session": choice.session])
+            ?? Inverse(type: "app-task-unplace", body: ["session": choice.session, "none": true])
         return await edit("app-task-move", ["session": choice.session, "part": task], undo: back)
     }
 
@@ -232,7 +232,7 @@ public final class TasksStore: ObservableObject {
         case .chat:
             let session = node.session ?? node.id
             let undo = Inverse(type: "app-task-move", body: ["session": session, "part": node.parent])
-            return await edit("app-task-unplace", ["session": session], undo: node.parent.isEmpty ? nil : undo)
+            return await edit("app-task-unplace", ["session": session, "none": true], undo: node.parent.isEmpty ? nil : undo)
         case .note:
             let owner = page?.nodes.first { $0.id == node.parent }
             var back: [String: Any] = ["text": node.text ?? node.title]

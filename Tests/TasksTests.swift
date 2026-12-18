@@ -1183,6 +1183,18 @@ let graphTests: [TestCase] = [
         expectEqual(moves.map { $0.body["part"] as? String }, ["t1", "t9", "t1"])
         expectEqual(source.last("app-task-unplace")?["session"] as? String, "u1")
     },
+    test("should take a chat out of the task into none, however it got there, when it is removed or its adding undone") {
+        let source = FakeSource()
+        run {
+            let store = await opened(source)
+            await store.remove(store.page!.nodes.first { $0.id == "c1" }!)
+            await store.addChat(ChatChoice(session: "u1", name: "Loose chat", part: nil, task: nil))
+            await store.undo()
+        }
+        let sent = source.sent.filter { $0.type == "app-task-unplace" }
+        expectEqual(sent.map { $0.body["session"] as? String }, ["s1", "u1"])
+        expectEqual(sent.map { $0.body["none"] as? Bool }, [true, true])
+    },
     test("should name each card's remove by what it does and offer none on the task itself") {
         expectEqual(graphRemoveTitle(GraphNode(id: "c", kind: .chat, parent: "t")), "Remove from this task")
         expectEqual(graphRemoveTitle(GraphNode(id: "n", kind: .note, parent: "t")), "Delete note")
