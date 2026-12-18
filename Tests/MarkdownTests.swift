@@ -508,6 +508,32 @@ let markdownTests: [TestCase] = [
         expectEqual(v.string, whole.text.string)
         expectEqual(c.starts, whole.starts)
     },
+    test("should stop the grey behind code where its words stop when the code wraps onto another line") {
+        let v = mdFlowView("Run `one two three four five six seven eight nine ten eleven-is-a-much-longer-word twelve` now.")
+        guard let layout = v.layoutManager as? MdLayout, let storage = v.textStorage else { return expect(false, "another layout") }
+        let code = (storage.string as NSString).range(of: "one two three four five six seven eight nine ten eleven-is-a-much-longer-word twelve")
+        let full = (0..<3).map { NSRect(x: 0, y: CGFloat($0) * 20, width: 400, height: 20) }
+        let cut = layout.hugging(full, chars: code, origin: .zero)
+        expect(!cut.isEmpty)
+        var ends: [CGFloat] = []
+        layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(forCharacterRange: code, actualCharacterRange: nil)) { _, used, _, _, _ in ends.append(used.maxX) }
+        expect(ends.count > 1, "the code did not wrap")
+        expect(cut.allSatisfy { r in r.maxX <= (ends.max() ?? 0) + 0.5 }, "\(cut) \(ends)")
+        expect(cut[0].minX > 20, "the words before the code got its grey")
+    },
+    test("should draw no grey past the last word of a wrapped line of code, and still draw it behind the words") {
+        let v = mdFlowView("")
+        let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        v.textStorage?.setAttributedString(NSAttributedString(string: "aaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", attributes: [.font: font, .backgroundColor: NSColor.red, .foregroundColor: NSColor.red]))
+        v.frame = NSRect(x: 0, y: 0, width: 400, height: v.size(in: 400).height)
+        guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return expect(false, "no picture") }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsWide) / v.bounds.width
+        func red(_ x: CGFloat, _ y: CGFloat) -> Bool { (rep.colorAt(x: Int(x * scale), y: Int(y * scale))?.alphaComponent ?? 0) > 0.5 }
+        expect(red(10, 8), "nothing behind the words")
+        expect(!red(300, 8), "grey runs on to the end of the line")
+        expect(red(300, 24), "nothing behind the second line")
+    },
     test("should take more height when the same words get less width, and none when there are none") {
         let v = mdFlowView(String(repeating: "word ", count: 80))
         expect(v.size(in: 200).height > v.size(in: 600).height)

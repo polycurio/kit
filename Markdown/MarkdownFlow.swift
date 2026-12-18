@@ -259,13 +259,44 @@ func mdCopied(_ selection: NSAttributedString) -> NSAttributedString {
 
 // MARK: - The view
 
+/// AppKit fills a wrapped background to the end of the line; code's grey stops where its words do.
+final class MdLayout: NSLayoutManager {
+    /// `rects` cut to the words of `chars` on each line. `origin` is where the text container sits in the view.
+    func hugging(_ rects: [NSRect], chars: NSRange, origin: NSPoint) -> [NSRect] {
+        guard let box = textContainers.first else { return rects }
+        let text = (textStorage?.string ?? "") as NSString
+        var words: [NSRect] = []
+        enumerateLineFragments(forGlyphRange: glyphRange(forCharacterRange: chars, actualCharacterRange: nil)) { [self] _, _, _, line, _ in
+            var r = NSIntersectionRange(characterRange(forGlyphRange: line, actualGlyphRange: nil), chars)
+            // The space a line wraps at is not one of its words.
+            if NSMaxRange(r) < NSMaxRange(chars) {
+                while r.length > 0, let c = Unicode.Scalar(text.character(at: NSMaxRange(r) - 1)), CharacterSet.whitespacesAndNewlines.contains(c) { r.length -= 1 }
+            }
+            guard r.length > 0 else { return }
+            words.append(boundingRect(forGlyphRange: glyphRange(forCharacterRange: r, actualCharacterRange: nil), in: box).offsetBy(dx: origin.x, dy: origin.y))
+        }
+        return rects.flatMap { a in words.map { a.intersection($0) }.filter { !$0.isEmpty } }
+    }
+
+    override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int, forCharacterRange charRange: NSRange, color: NSColor) {
+        // A selection is drawn here too, in its own colour, and keeps its full lines.
+        guard let storage = textStorage, charRange.location < storage.length,
+              storage.attribute(.backgroundColor, at: charRange.location, effectiveRange: nil) as? NSColor == color else {
+            return super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange, color: color)
+        }
+        let cut = hugging(Array(UnsafeBufferPointer(start: rectArray, count: rectCount)), chars: charRange, origin: firstTextView?.textContainerOrigin ?? .zero)
+        guard !cut.isEmpty else { return }
+        super.fillBackgroundRectArray(cut, count: cut.count, forCharacterRange: charRange, color: color)
+    }
+}
+
 final class MdTextView: NSTextView {
     var barColor = NSColor.separatorColor
     var ruleColor = NSColor.separatorColor
 
     /// TextKit 1, whose layout answers a height question without the view being on screen.
     static func make() -> MdTextView {
-        let storage = NSTextStorage(), layout = NSLayoutManager(), box = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        let storage = NSTextStorage(), layout = MdLayout(), box = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         box.lineFragmentPadding = 0
         box.widthTracksTextView = true
         layout.addTextContainer(box)
