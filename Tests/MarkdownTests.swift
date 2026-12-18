@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ImageIO
+import SwiftUI
 import Combine
 
 private func fixture(_ name: String) -> String {
@@ -534,6 +535,34 @@ let markdownTests: [TestCase] = [
         expect(!red(300, 8), "grey runs on to the end of the line")
         expect(red(300, 24), "nothing behind the second line")
     },
+    test("should keep the words as wide as the view when another width is measured after it is placed") {
+        let v = mdFlowView(String(repeating: "word ", count: 80))
+        _ = v.size(in: 1)
+        expectEqual(v.textContainer?.size.width, 400)
+        _ = v.size(in: 100_000)
+        expectEqual(v.textContainer?.size.width, 400)
+        v.setFrameSize(NSSize(width: 300, height: 200))
+        expectEqual(v.textContainer?.size.width, 300)
+    },
+    test("should fill its place on screen when the page tries a narrower width without moving it") {
+        MainActor.assumeIsolated {
+            let blocks = parseMarkdown(String(repeating: "word ", count: 80))
+            func page(_ tried: CGFloat) -> some View { TriesWidth(tried: tried) { MdFlow(blocks: blocks, style: .chat) }.frame(width: 600, height: 400) }
+            let host = NSHostingView(rootView: page(600))
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+            w.contentView = host
+            func flow(_ v: NSView) -> MdTextView? { v as? MdTextView ?? v.subviews.lazy.compactMap(flow).first }
+            for tried: CGFloat in [600, 57] {
+                host.rootView = page(tried)
+                host.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                guard let v = flow(host), let l = v.layoutManager, let box = v.textContainer else { return expect(false, "no text view") }
+                l.ensureLayout(for: box)
+                expectEqual(box.size.width, v.frame.width)
+                expect(l.usedRect(for: box).maxY <= v.frame.height + 1, "\(l.usedRect(for: box)) in \(v.frame)")
+            }
+        }
+    },
     test("should take more height when the same words get less width, and none when there are none") {
         let v = mdFlowView(String(repeating: "word ", count: 80))
         expect(v.size(in: 200).height > v.size(in: 600).height)
@@ -560,6 +589,19 @@ func mdTempPNG(width: Int, height: Int) -> URL {
     CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
     CGImageDestinationFinalize(dest)
     return url
+}
+
+/// Places its one view at full width, and also asks how it would fit in `tried`, as a page does while it settles.
+private struct TriesWidth: Layout {
+    let tried: CGFloat
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let s = subviews[0].sizeThatFits(proposal)
+        _ = subviews[0].sizeThatFits(ProposedViewSize(width: tried, height: nil))
+        return s
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
 }
 
 private func mdFlowView(_ md: String) -> MdTextView {

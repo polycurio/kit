@@ -316,7 +316,11 @@ final class MdTextView: NSTextView {
     func size(in width: CGFloat) -> CGSize {
         guard let box = textContainer, let layout = layoutManager else { return .zero }
         box.widthTracksTextView = false
-        defer { box.widthTracksTextView = true }
+        // Tracking only follows a frame that changes: a width tried for a view that stays put would stick to its words.
+        defer {
+            if bounds.width > 0, box.size.width != bounds.width { box.size.width = bounds.width }
+            box.widthTracksTextView = true
+        }
         if box.size.width != width { box.size = NSSize(width: width, height: .greatestFiniteMagnitude) }
         layout.ensureLayout(for: box)
         let used = layout.usedRect(for: box)
