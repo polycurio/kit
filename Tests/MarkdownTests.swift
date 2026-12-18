@@ -485,6 +485,31 @@ let markdownTests: [TestCase] = [
         expectEqual(bold, true)
         expect(a.attribute(.foregroundColor, at: 0, effectiveRange: nil) == nil)
     },
+    test("should put the link's address on the clipboard when a link in the words is copied") {
+        let v = mdFlowView("A [link](https://example.com/a?b=1).")
+        v.setSelectedRange(NSRange(location: 2, length: 4))
+        let pb = NSPasteboard(name: NSPasteboard.Name("md-\(UUID().uuidString)"))
+        pb.declareTypes([.URL], owner: nil)
+        expect(v.writeSelection(to: pb, type: .URL))
+        expectEqual(pb.string(forType: .URL), "https://example.com/a?b=1")
+    },
+    test("should put the whole address on the clipboard when a link is copied") {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("old words", forType: .string)
+        let long = URL(string: "https://example.com/console/a-report?tab=2&q=a%20b#part")!
+        mdCopyLink(long, to: board)
+        expectEqual(board.string(forType: .string), long.absoluteString)
+        expectEqual(board.string(forType: .URL), long.absoluteString)
+    },
+    test("should offer each web link in a table cell once when its links are copied") {
+        guard case .table(_, _, let rows)? = mdBlocks("| a |\n|---|\n| [one](https://a.b) and [two](https://c.d), [again](https://a.b), [app](other-app://x) |\n| words |").first
+        else { return expect(false, "no table") }
+        let links = mdCellLinks(rows[0][0], style: .page)
+        expectEqual(links.map(\.words), ["one", "two"])
+        expectEqual(links.map(\.url.absoluteString), ["https://a.b", "https://c.d"])
+        expect(mdCellLinks(rows[1][0], style: .page).isEmpty)
+    },
     test("should select from a paragraph into the list below it when the mouse is dragged down") {
         let v = mdFlowView("First paragraph here.\n\n- one\n- two\n\nLast.")
         let w = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: false)

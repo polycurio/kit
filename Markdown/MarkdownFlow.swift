@@ -370,7 +370,7 @@ final class MdTextView: NSTextView {
         switch type {
         case .string: return pboard.setString(copied.string, forType: .string)
         case .rtf: return copied.rtf(from: NSRange(location: 0, length: copied.length), documentAttributes: [:]).map { pboard.setData($0, forType: .rtf) } ?? false
-        default: return false
+        default: return super.writeSelection(to: pboard, type: type) // Copy Link asks for a link's own types
         }
     }
 }

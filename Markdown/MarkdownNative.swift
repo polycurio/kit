@@ -352,10 +352,46 @@ struct MdTable: View {
     }
 
     private func cell(_ v: MdInline, _ c: Int, _ widths: [CGFloat]) -> some View {
-        cellText(v)
+        cellText(v).modifier(MdCopyLinks(links: mdCellLinks(v, style: ctx.style)))
             .frame(width: c < widths.count ? widths[c] : nil, alignment: Alignment(horizontal: alignment(c), vertical: .top))
             .frame(maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, ctx.style.size * 0.7)
             .padding(.vertical, ctx.style.size * 0.35)
+    }
+}
+
+/// Puts a link's whole address on the clipboard, ready to paste as text or as a link.
+public func mdCopyLink(_ url: URL, to board: NSPasteboard = .general) {
+    board.clearContents()
+    let item = NSPasteboardItem()
+    item.setString(url.absoluteString, forType: .string)
+    item.setString(url.absoluteString, forType: .URL)
+    board.writeObjects([item])
+}
+
+/// The web and mail links in a table cell, each with its words, once each.
+func mdCellLinks(_ v: MdInline, style: MdStyle) -> [(words: String, url: URL)] {
+    var out: [(words: String, url: URL)] = []
+    for case .text(let a) in mdPieces(v, style: style) {
+        for (link, range) in a.runs[\.link] {
+            guard let link, ["http", "https", "mailto"].contains(link.scheme?.lowercased() ?? ""), !out.contains(where: { $0.url == link }) else { continue }
+            out.append((String(a[range].characters), link))
+        }
+    }
+    return out
+}
+
+/// A cell's words are a `Text`, whose links have no menu of their own: a right click copies a link in the cell.
+private struct MdCopyLinks: ViewModifier {
+    let links: [(words: String, url: URL)]
+
+    func body(content: Content) -> some View {
+        if links.isEmpty { content } else {
+            content.contentShape(Rectangle()).contextMenu {
+                ForEach(links, id: \.url) { l in
+                    Button(links.count == 1 ? "Copy Link" : "Copy Link to “\(l.words.count > 40 ? l.words.prefix(40) + "…" : l.words)”") { mdCopyLink(l.url) }
+                }
+            }
+        }
     }
 }
