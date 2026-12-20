@@ -54,6 +54,19 @@ let contentTests: [TestCase] = [
         r.reviewDay = "2026-12-19"
         expectEqual(contentSkip(r, top: 0, now: 9).reviewDay, nil)
     },
+    test("should work out the review day again when an unapproved reel is moved") {
+        var r = contentDated(planned(post: nil, film: nil), postDay: "2026-12-25", rhythm: ContentRhythm(), today: "2026-12-19", calendar: calendar)
+        r.reviewDay = "2026-12-22"
+        let sooner = contentPostOn(r, day: "2026-12-22", rhythm: ContentRhythm(), today: "2026-12-19", calendar: calendar)
+        expectEqual(sooner.filmDay, "2026-12-20")
+        expectEqual(contentReviewDue([sooner], today: "2026-12-19", calendar: calendar).map(\.reviewDay), ["2026-12-19"])
+        let later = contentPostOn(r, day: "2026-12-30", rhythm: ContentRhythm(), today: "2026-12-19", calendar: calendar)
+        expectEqual(contentReviewDue([later], today: "2026-12-19", calendar: calendar).map(\.reviewDay), ["2026-12-27"])
+        r.approvedAt = 5
+        r.reviewDay = nil
+        let approved = contentPostOn(r, day: "2026-12-22", rhythm: ContentRhythm(), today: "2026-12-19", calendar: calendar)
+        expectEqual(contentReviewDue([approved], today: "2026-12-19", calendar: calendar).count, 0)
+    },
     test("should not parse an idea when only a series tag is given") {
         expectEqual(parseIdeaText("#comm"), nil)
     },

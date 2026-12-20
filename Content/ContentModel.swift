@@ -239,6 +239,7 @@ func contentSkipAndFill(_ id: String, in reels: [Reel], rhythm: ContentRhythm, t
 func contentPostOn(_ r: Reel, day: String, rhythm: ContentRhythm, today: String, calendar: Calendar) -> Reel {
     var r = contentDated(r, postDay: day, rhythm: rhythm, today: today, calendar: calendar)
     if r.stage == .idea { r.stage = .planned }
+    if r.approvedAt == nil { r.reviewDay = nil }
     return r
 }
 
