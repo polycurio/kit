@@ -20,6 +20,16 @@ let agoraTests: [TestCase] = [
         expectEqual(AgoraLink.tick(reel: "r1", step: .film).url.absoluteString, "agora://tick?reel=r1&step=film")
         expectEqual(AgoraLink.openLead("l2").url.absoluteString, "agora://open?lead=l2")
     },
+    test("should round-trip the expected stage of a back link") {
+        for stage in [ReelStage.posted, .edited, .filmed] {
+            let link = AgoraLink.back(reel: "r2", from: stage)
+            expectEqual(AgoraLink(url: link.url), link)
+        }
+        expectEqual(AgoraLink.back(reel: "r2", from: .edited).url.absoluteString, "agora://back?reel=r2&from=edited")
+        expectEqual(AgoraLink.back(reel: "r2").url.absoluteString, "agora://back?reel=r2")
+        expectEqual(AgoraLink(url: URL(string: "agora://back?reel=r2")!), .back(reel: "r2", from: nil))
+        expect(AgoraLink(url: URL(string: "agora://back?reel=r2&from=nowhere")!) == nil, "a stage Agora does not know")
+    },
     test("should reject a tick for the review step") {
         expect(AgoraLink(url: URL(string: "agora://tick?reel=r1&step=review")!) == nil)
     },

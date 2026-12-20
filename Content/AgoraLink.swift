@@ -2,7 +2,9 @@ import Foundation
 
 enum AgoraLink: Equatable {
     case tick(reel: String, step: ReelStep)
-    case back(reel: String)
+    /// One stage back. With `from`, only while the reel is at that stage, so a link sent twice, or after a tick that was lost,
+    /// takes back nothing.
+    case back(reel: String, from: ReelStage? = nil)
     case skip(reel: String)
     case idea(text: String)
     case lead(text: String)
@@ -15,7 +17,7 @@ enum AgoraLink: Equatable {
     private var parts: (host: String, query: [(String, String)]) {
         switch self {
         case let .tick(reel, step): return ("tick", [("reel", reel), ("step", step.rawValue)])
-        case let .back(reel): return ("back", [("reel", reel)])
+        case let .back(reel, from): return ("back", [("reel", reel)] + (from.map { [("from", $0.rawValue)] } ?? []))
         case let .skip(reel): return ("skip", [("reel", reel)])
         case let .idea(text): return ("idea", [("text", text)])
         case let .lead(text): return ("lead", [("text", text)])
@@ -37,7 +39,11 @@ enum AgoraLink: Equatable {
         case "tick":
             guard let reel = value("reel"), let step = value("step").flatMap(ReelStep.init(rawValue:)), step != .review else { return nil }
             self = .tick(reel: reel, step: step)
-        case "back": guard let reel = value("reel") else { return nil }; self = .back(reel: reel)
+        case "back":
+            let from = value("from")
+            let stage = from.flatMap(ReelStage.init(rawValue:))
+            guard let reel = value("reel"), from == nil || stage != nil else { return nil }
+            self = .back(reel: reel, from: stage)
         case "skip": guard let reel = value("reel") else { return nil }; self = .skip(reel: reel)
         case "idea": guard let text = value("text") else { return nil }; self = .idea(text: text)
         case "lead": guard let text = value("text") else { return nil }; self = .lead(text: text)
