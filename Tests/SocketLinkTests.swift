@@ -6,7 +6,44 @@ private func data(_ s: String) -> Data { Data(s.utf8) }
     SocketLink(url: URL(string: "ws://127.0.0.1:1")!, tokenFile: URL(fileURLWithPath: "/nonexistent"), tokenHeader: "x-token", hello: Data())
 }
 
+/// Records whether it was decoded on the main thread.
+private struct WhereDecoded: Decodable {
+    let onMain: Bool
+    init(from decoder: Decoder) throws { onMain = Thread.isMainThread }
+}
+
 let socketLinkTests: [TestCase] = [
+    test("should read a reply's id and its error message from one reading") {
+        let r = SocketLink.read(data(#"{"id":"r1","type":"error","message":"unknown request"}"#))
+        expectEqual(r.incoming, .reply("r1"))
+        expectEqual(r.error, "unknown request")
+    },
+    test("should read no error and other from a message that is not JSON") {
+        let r = SocketLink.read(data("nope"))
+        expectEqual(r.incoming, .other)
+        expectEqual(r.error, nil)
+    },
+    test("should decode a reply off the main thread so a long one does not hold up the window") {
+        var result: WhereDecoded?
+        var failed: Error?
+        Task { @MainActor in
+            do { result = try await SocketLink.decoded(WhereDecoded.self, from: data("{}")) } catch { failed = error }
+        }
+        let limit = Date().addingTimeInterval(5)
+        while result == nil && failed == nil && Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+        expectEqual(result?.onMain, false)
+    },
+    test("should throw the decoding error when a reply is not what the caller expects") {
+        var failed: Error?
+        var done = false
+        Task { @MainActor in
+            do { _ = try await SocketLink.decoded([String].self, from: data("{}")) } catch { failed = error }
+            done = true
+        }
+        let limit = Date().addingTimeInterval(5)
+        while !done && Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+        expect(failed is DecodingError)
+    },
     test("should wait 1, 2, 5 then 10 seconds between reconnects") {
         var b = SocketLink.Backoff()
         expectEqual([b.next(), b.next(), b.next(), b.next(), b.next()], [1, 2, 5, 10, 10])

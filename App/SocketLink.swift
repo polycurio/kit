@@ -68,17 +68,24 @@ final class SocketLink {
 
     private struct Envelope: Decodable { let id: String?; let type: String?; let what: String?; let message: String? }
 
-    nonisolated static func classify(_ data: Data) -> Incoming {
-        guard let e = try? JSONDecoder().decode(Envelope.self, from: data) else { return .other }
-        if let id = e.id { return .reply(id) }
-        if e.type == "app-changed", let w = e.what { return .changed(w) }
-        return .other
-    }
+    nonisolated static func classify(_ data: Data) -> Incoming { read(data).incoming }
 
     /// The message of an error reply, or nil when the reply is not an error.
-    nonisolated static func errorText(_ data: Data) -> String? {
-        guard let e = try? JSONDecoder().decode(Envelope.self, from: data), e.type == "error" else { return nil }
-        return e.message ?? "error"
+    nonisolated static func errorText(_ data: Data) -> String? { read(data).error }
+
+    /// What a message is for and an error reply's message, from one reading of it. A long reply is read on the
+    /// link's own queue, never the main thread.
+    nonisolated static func read(_ data: Data) -> (incoming: Incoming, error: String?) {
+        guard let e = try? JSONDecoder().decode(Envelope.self, from: data) else { return (.other, nil) }
+        let error = e.type == "error" ? e.message ?? "error" : nil
+        if let id = e.id { return (.reply(id), error) }
+        if e.type == "app-changed", let w = e.what { return (.changed(w), error) }
+        return (.other, error)
+    }
+
+    /// Decodes on a background thread, so a long reply does not hold up clicks and scrolls while it is read.
+    nonisolated static func decoded<T: Decodable>(_ type: T.Type, from data: Data) async throws -> T {
+        try await Task.detached(priority: .userInitiated) { try JSONDecoder().decode(T.self, from: data) }.value
     }
 
     func connect() {
@@ -109,50 +116,61 @@ final class SocketLink {
         task?.send(.string(String(decoding: data, as: UTF8.self))) { _ in }
     }
 
-    /// One request; throws `.offline` when not connected, `.timeout` after `timeout` seconds (5 unless a slow answer is expected), `.remote(message)` on an error reply.
+    /// One request, its reply read off the main thread; throws `.offline` when not connected, `.timeout` after `timeout` seconds (5 unless a slow answer is expected), `.remote(message)` on an error reply.
     func request<T: Decodable>(_ type: String, _ params: [String: Any] = [:], timeout: TimeInterval = 5, as: T.Type) async throws -> T {
+        try await Self.decoded(T.self, from: try await requestData(type, params, timeout: timeout))
+    }
+
+    /// One request whose reply comes back as it came, for a caller that reads it itself; throws like `request`.
+    func requestData(_ type: String, _ params: [String: Any] = [:], timeout: TimeInterval = 5) async throws -> Data {
         guard online, task != nil else { throw SocketLinkError.offline }
         let id = UUID().uuidString
         var obj = params
         obj["type"] = type
         obj["id"] = id
         let body = try JSONSerialization.data(withJSONObject: obj)
-        let reply: Data = try await withCheckedThrowingContinuation { c in
+        return try await withCheckedThrowingContinuation { c in
             pending[id] = c
             send(body)
             DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
                 self?.pending.removeValue(forKey: id)?.resume(throwing: SocketLinkError.timeout)
             }
         }
-        if let message = Self.errorText(reply) { throw SocketLinkError.remote(message) }
-        return try JSONDecoder().decode(T.self, from: reply)
     }
 
     /// Reads from `t` until it fails; a failure of a task the link has already left (cancelled by a retry) is ignored.
     private func receive(_ t: URLSessionWebSocketTask) {
         t.receive { [weak self] result in
+            let message: (data: Data, read: (incoming: Incoming, error: String?))?
+            switch result {
+            case .failure: message = nil
+            case .success(let msg):
+                let data: Data
+                switch msg {
+                case .data(let d): data = d
+                case .string(let s): data = Data(s.utf8)
+                @unknown default: data = Data()
+                }
+                message = (data, Self.read(data))
+            }
             Task { @MainActor in
                 guard let self, t === self.task else { return }
-                switch result {
-                case .failure(let err): self.retry(err.localizedDescription)
-                case .success(let msg):
-                    let data: Data
-                    switch msg {
-                    case .data(let d): data = d
-                    case .string(let s): data = Data(s.utf8)
-                    @unknown default: data = Data()
-                    }
-                    self.handle(data)
-                    self.receive(t)
-                }
+                if case .failure(let err) = result { return self.retry(err.localizedDescription) }
+                guard let message else { return }
+                self.handle(message.data, as: message.read)
+                self.receive(t)
             }
         }
     }
 
-    func handle(_ data: Data) {
-        switch Self.classify(data) {
+    func handle(_ data: Data) { handle(data, as: Self.read(data)) }
+
+    private func handle(_ data: Data, as read: (incoming: Incoming, error: String?)) {
+        switch read.incoming {
         case .reply(let id):
-            if let c = pending.removeValue(forKey: id) { c.resume(returning: data) } else { onUnclaimed?(data) }
+            if let c = pending.removeValue(forKey: id) {
+                if let error = read.error { c.resume(throwing: SocketLinkError.remote(error)) } else { c.resume(returning: data) }
+            } else { onUnclaimed?(data) }
         case .changed(let what): onChanged(what)
         case .other: onMessage(data)
         }
